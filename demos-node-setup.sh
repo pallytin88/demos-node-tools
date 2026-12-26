@@ -47,7 +47,7 @@ LOG_FILE="/var/log/demos-node-setup.log"
 # Where the helper tools are published (filled in by publish.sh); demos-update keeps them current
 TOOLS_REPO="pallytin88/demos-node-tools"
 TOOLS_BRANCH="main"
-TOOLS_SIGNER=""
+TOOLS_SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
 # ----------------------------------------------------------------------------- helpers
 info()    { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
@@ -1808,7 +1808,7 @@ set -Eeuo pipefail
 # Filled in by publish.sh; /etc/demos-update.conf can override them.
 TOOLS_REPO="pallytin88/demos-node-tools"
 TOOLS_BRANCH="main"
-TOOLS_SIGNER=""
+TOOLS_SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
 CONF=/etc/demos-update.conf
 STATE=/var/lib/demos-update

@@ -17,7 +17,7 @@ title Demos node installer
 rem Filled in by publish.sh
 set "TOOLS_REPO=pallytin88/demos-node-tools"
 set "TOOLS_BRANCH=main"
-set "TOOLS_SIGNER="
+set "TOOLS_SIGNER=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
 set "LOCAL="
 if /i "%~1"=="--local" set "LOCAL=1"

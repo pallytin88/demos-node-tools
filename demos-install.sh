@@ -15,7 +15,7 @@ set -euo pipefail
 # Filled in by publish.sh
 TOOLS_REPO="pallytin88/demos-node-tools"
 TOOLS_BRANCH="main"
-TOOLS_SIGNER=""
+TOOLS_SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
 KEY="$HOME/.ssh/id_ed25519"
 SESSION="demos-setup"
