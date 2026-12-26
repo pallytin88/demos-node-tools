@@ -1845,6 +1845,7 @@ read_conf() {
     [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] || continue
     key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
     if [[ "$val" =~ ^\'(.*)\'$ || "$val" =~ ^\"(.*)\"$ ]]; then val="${BASH_REMATCH[1]}"; fi
+    [[ "$key" == TOOLS_SIGNER && -z "$val" ]] && continue   # never drop the built-in key
     case "$key" in
       TOOLS_REPO|TOOLS_BRANCH|TOOLS_SIGNER|NOTIFY_ENV|TOOLS_BASE_URL) printf -v "$key" '%s' "$val" ;;
     esac
@@ -1930,7 +1931,7 @@ EOF
 status() {
   echo "  Updates from : github.com/$TOOLS_REPO (branch $TOOLS_BRANCH)${TOOLS_BASE_URL:+  mirror: $TOOLS_BASE_URL}"
   if [[ -n "$TOOLS_SIGNER" ]]; then echo "  Signed by    : ${TOOLS_SIGNER:0:28}...${TOOLS_SIGNER: -12}"
-  else echo "  Signed by    : (no signer set: files are checked against SHA256SUMS only)"; fi
+  else echo "  Signed by    : (no signer set: updates are refused)"; fi
   echo "  Installed    : $(cat "$STATE/commit" 2>/dev/null || echo unknown) (serial $(cat "$STATE/serial" 2>/dev/null || echo none))"
   echo "  Last check   : $(cat "$STATE/last-check" 2>/dev/null || echo never)"
   if systemctl is-enabled demos-update.timer >/dev/null 2>&1; then
@@ -2001,16 +2002,13 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fetch() { curl -fsSL --retry 3 --max-time 120 -o "$TMP/$1" "$BASE/$1"; }
 
 fetch SHA256SUMS || die "Couldn't download SHA256SUMS from github.com/$TOOLS_REPO ($TOOLS_BRANCH). Is the repository public?"
-if [[ -n "$TOOLS_SIGNER" ]]; then
-  fetch SHA256SUMS.sig || die "SHA256SUMS.sig is missing in the repository: refusing to update unsigned files."
-  printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$TMP/allowed_signers"
-  ssh-keygen -Y verify -f "$TMP/allowed_signers" -I demos-tools -n demos-tools \
+[[ -n "$TOOLS_SIGNER" ]] || die "No signing key is set: refusing to install unverified files."
+fetch SHA256SUMS.sig || die "SHA256SUMS.sig is missing in the repository: refusing to update unsigned files."
+printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$TMP/allowed_signers"
+ssh-keygen -Y verify -f "$TMP/allowed_signers" -I demos-tools -n demos-tools \
     -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1 \
     || die "SIGNATURE CHECK FAILED for SHA256SUMS: nothing was changed. The files on GitHub were not signed by the expected key."
-  ok "Signature checked"
-else
-  warn "No signer set: files are only checked against SHA256SUMS."
-fi
+ok "Signature checked"
 
 SERIAL=$(sed -n 's/^# serial \([0-9][0-9]*\).*/\1/p' "$TMP/SHA256SUMS" | head -n1)
 OLD_SERIAL=$(cat "$STATE/serial" 2>/dev/null || echo 0)

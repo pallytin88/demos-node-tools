@@ -49,6 +49,14 @@ The servers run these tools as root, so nothing is installed unless it matches w
 - Each published version has a serial number, and servers refuse to go back to an older one.
 - All files of one update come from the same commit.
 
+**What this doesn't cover:** first installs. The install commands above (and the `demos-update --install` one-liner) download from GitHub and run before any key is on your side, so someone who took over the GitHub account could replace both the script and the key inside it. Before a first install, check that the publisher's key fingerprint is the one you were given through another channel:
+
+```
+SHA256:7CmewPo5SCOnUO1kZEHflyyh0K9FGKC+sGB5d3heIE4
+```
+
+The setup also downloads software from Docker, NodeSource, Bun, rustup and the Demos node repository, which this signature doesn't cover.
+
 ## Publishing a new version (maintainers)
 
 1. Edit the files in your clone of this repository.

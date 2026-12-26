@@ -115,13 +115,12 @@ C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api
 U="https://raw.githubusercontent.com/$R/$C"
 curl -fsSL --retry 3 -o s.sh "$U/demos-node-setup.sh"
 curl -fsSL --retry 3 -o SUMS "$U/SHA256SUMS"
-if [[ -n "$S" ]]; then
-  curl -fsSL --retry 3 -o SUMS.sig "$U/SHA256SUMS.sig"
-  echo "demos-tools $S" > as
-  ssh-keygen -Y verify -f as -I demos-tools -n demos-tools -s SUMS.sig < SUMS >/dev/null 2>&1 \
+[[ -n "$S" ]] || { echo "  No signing key is set in this installer. Nothing was run."; exit 1; }
+curl -fsSL --retry 3 -o SUMS.sig "$U/SHA256SUMS.sig"
+echo "demos-tools $S" > as
+ssh-keygen -Y verify -f as -I demos-tools -n demos-tools -s SUMS.sig < SUMS >/dev/null 2>&1 \
     || { echo "  SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run."; exit 1; }
-  echo "  ✔ Signature checked"
-fi
+echo "  ✔ Signature checked"
 H=$(awk '$2=="demos-node-setup.sh"{print $1; exit}' SUMS)
 [[ -n "$H" && "$(sha256sum s.sh | cut -c1-64)" == "$H" ]] || { echo "  CHECKSUM FAILED for demos-node-setup.sh. Nothing was run."; exit 1; }
 bash -n s.sh

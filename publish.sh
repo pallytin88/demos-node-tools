@@ -68,6 +68,16 @@ SIGNER=$(cut -d' ' -f1,2 "$KEY.pub")
 ok "Repository github.com/$REPO, branch $BRANCH"
 ok "Signing key $KEY ($(cut -c1-24 <<< "${SIGNER#* }")...)"
 
+# Never sign commits you haven't looked at: stop if GitHub has any that this folder doesn't.
+REMOTE_HEAD=$(git ls-remote --heads origin "$BRANCH") || die "Couldn't reach GitHub to compare with this folder."
+if [[ -n "$REMOTE_HEAD" ]]; then
+  git fetch -q origin "$BRANCH" || die "Couldn't fetch from GitHub."
+  git merge-base --is-ancestor FETCH_HEAD HEAD 2>/dev/null \
+    || die "GitHub has commits that aren't in this folder. If you didn't make them, secure your account. Review them first:  git log -p HEAD..origin/$BRANCH"
+elif git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
+  die "The branch $BRANCH is gone from GitHub. Check your account before publishing."
+fi
+
 # ---- 2. line endings, then stamp repository and signer into the scripts
 lf()   { awk '{sub(/\r$/,"")}1' "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"; }
 crlf() { awk '{sub(/\r$/,""); printf "%s\r\n", $0}' "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"; }
