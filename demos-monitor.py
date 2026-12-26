@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""
+demos-monitor: checks a Demos node and sends Telegram alerts when something is wrong.
+
+Run every few minutes from cron. It only messages you when the node's state changes
+(a new problem, or everything back to normal), plus a reminder every few hours while a
+problem lasts, so it does not spam.
+
+Checks:
+  - the node answers on its /info endpoint
+  - it announces a public URL, not localhost
+  - it has peers besides itself
+  - its block height keeps rising (not stalled)
+  - it is not far behind its peers or the optional reference nodes
+  - it becomes "ready" after starting
+
+Usage:
+  demos-monitor              run one check (this is what cron runs)
+  demos-monitor --status     print the current status, send nothing
+  demos-monitor --test       send a test message to Telegram
+  demos-monitor --find-chat-id   show the chat ID of whoever last messaged your bot
+
+Settings live in ~/.demos-monitor.env (KEY=VALUE lines). See the guide, section 6.7.
+"""
+import json
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HOME = os.path.expanduser("~")
+CONFIG_FILE = os.environ.get("DEMOS_MONITOR_CONFIG", os.path.join(HOME, ".demos-monitor.env"))
+
+DEFAULTS = {
+    "TELEGRAM_BOT_TOKEN": "",
+    "TELEGRAM_CHAT_ID": "",
+    "NODE_URL": "http://localhost:53550",
+    "NODE_NAME": socket.gethostname(),
+    "REFERENCE_URLS": "",          # comma-separated, e.g. https://node2.demos.sh
+    "MAX_LAG_BLOCKS": "20",        # alert if this many blocks behind the network
+    "STALL_MINUTES": "15",         # alert if the block height doesn't move for this long
+    "REMIND_HOURS": "6",           # repeat an unresolved alert this often (0 = never)
+    "STATE_FILE": os.path.join(HOME, ".demos-monitor.state"),
+}
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    if os.path.exists(CONFIG_FILE):
+        with open(CONFIG_FILE, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                cfg[key.strip()] = value.strip().strip('"').strip("'")
+    return cfg
+
+
+def http_json(url, timeout=10):
+    req = urllib.request.Request(url, headers={"User-Agent": "demos-monitor"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def own_block(info):
+    """Block height a node reports for itself (its own entry in its peerlist)."""
+    me = info.get("identity")
+    for peer in info.get("peerlist") or []:
+        if peer.get("identity") == me:
+            return (peer.get("sync") or {}).get("block"), (peer.get("status") or {}).get("ready")
+    return None, None
+
+
+def peer_blocks(info):
+    """Block heights of the other peers this node knows about."""
+    me = info.get("identity")
+    blocks = []
+    for peer in info.get("peerlist") or []:
+        if peer.get("identity") == me:
+            continue
+        block = (peer.get("sync") or {}).get("block")
+        if isinstance(block, int):
+            blocks.append(block)
+    return blocks
+
+
+def send_telegram(cfg, text):
+    token, chat = cfg["TELEGRAM_BOT_TOKEN"], cfg["TELEGRAM_CHAT_ID"]
+    if not token or not chat:
+        print("Telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID); message not sent:")
+        print(text)
+        return True   # nothing to retry; avoid repeating the same message every run
+    data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    try:
+        with urllib.request.urlopen(url, data=data, timeout=15) as resp:
+            ok = json.loads(resp.read().decode()).get("ok", False)
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        print(f"Telegram send failed: {err}", file=sys.stderr)
+        return False
+    if not ok:
+        print("Telegram rejected the message (check the token and chat ID).", file=sys.stderr)
+    return ok
+
+
+def load_state(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(path, state):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+    os.replace(tmp, path)
+
+
+def check(cfg, state, now):
+    """Returns (problems, summary_lines) and updates state in place."""
+    problems, summary = [], []
+    url = cfg["NODE_URL"].rstrip("/") + "/info"
+    try:
+        info = http_json(url)
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        return [f"Node not responding at {url} ({err})"], [f"Node: DOWN ({err})"]
+
+    block, ready = own_block(info)
+    peers = peer_blocks(info)
+    conn = info.get("connectionString", "")
+    summary.append(f"Version: {info.get('version', '?')}")
+    summary.append(f"URL: {conn}")
+    summary.append(f"Block: {block}")
+    summary.append(f"Peers: {len(peers)}")
+    summary.append(f"Ready: {ready}")
+
+    if "localhost" in conn or "127.0.0.1" in conn:
+        problems.append(f"Announces {conn}: peers can't reach it (start with ~/start-node.sh)")
+    if not peers:
+        problems.append("No peers besides itself (check the peer list)")
+
+    # Stall: block height unchanged for too long
+    stall_s = int(cfg["STALL_MINUTES"]) * 60
+    if isinstance(block, int):
+        if block != state.get("last_block"):
+            state["last_block"] = block
+            state["last_block_change"] = now
+        elif now - state.get("last_block_change", now) > stall_s:
+            mins = int((now - state["last_block_change"]) / 60)
+            problems.append(f"Block height stuck at {block} for {mins} min")
+    else:
+        problems.append("Node doesn't report its block height")
+
+    # Not ready for too long
+    if ready is False:
+        state.setdefault("not_ready_since", now)
+        if now - state["not_ready_since"] > stall_s:
+            problems.append(f"Not ready for {int((now - state['not_ready_since']) / 60)} min")
+    else:
+        state.pop("not_ready_since", None)
+
+    # Lag behind peers / reference nodes
+    network = list(peers)
+    for ref in [u.strip() for u in cfg["REFERENCE_URLS"].split(",") if u.strip()]:
+        try:
+            ref_block, _ = own_block(http_json(ref.rstrip("/") + "/info"))
+            if isinstance(ref_block, int):
+                network.append(ref_block)
+                summary.append(f"Reference {ref}: {ref_block}")
+        except (urllib.error.URLError, OSError, ValueError):
+            summary.append(f"Reference {ref}: unreachable")
+    if isinstance(block, int) and network:
+        height = max(network)
+        lag = height - block
+        summary.append(f"Network height: {height} (behind by {max(lag, 0)})")
+        if lag > int(cfg["MAX_LAG_BLOCKS"]):
+            problems.append(f"{lag} blocks behind the network ({block} vs {height})")
+    return problems, summary
+
+
+def main():
+    cfg = load_config()
+    args = sys.argv[1:]
+    name = cfg["NODE_NAME"]
+
+    if "--find-chat-id" in args:
+        token = cfg["TELEGRAM_BOT_TOKEN"]
+        if not token:
+            sys.exit(f"Set TELEGRAM_BOT_TOKEN in {CONFIG_FILE} first.")
+        updates = http_json(f"https://api.telegram.org/bot{token}/getUpdates")
+        chats = {}
+        for upd in updates.get("result", []):
+            msg = upd.get("message") or upd.get("channel_post") or {}
+            chat = msg.get("chat") or {}
+            if "id" in chat:
+                chats[chat["id"]] = chat.get("title") or chat.get("username") or chat.get("first_name", "")
+        if not chats:
+            sys.exit("No messages found. Send any message to your bot in Telegram, then run this again.")
+        for cid, label in chats.items():
+            print(f"TELEGRAM_CHAT_ID={cid}    ({label})")
+        return
+
+    if "--test" in args:
+        if not cfg["TELEGRAM_BOT_TOKEN"] or not cfg["TELEGRAM_CHAT_ID"]:
+            sys.exit(f"Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in {CONFIG_FILE} first.")
+        ok = send_telegram(cfg, f"✅ demos-monitor test from {name}: Telegram alerts work.")
+        sys.exit(0 if ok else 1)
+
+    now = time.time()
+    state = load_state(cfg["STATE_FILE"])
+    problems, summary = check(cfg, state, now)
+
+    if "--status" in args:
+        print(f"{name}: {'OK' if not problems else 'PROBLEM'}")
+        for line in summary:
+            print("  " + line)
+        for p in problems:
+            print("  ! " + p)
+        save_state(cfg["STATE_FILE"], state)
+        return
+
+    previous = state.get("problems", [])
+    remind_s = float(cfg["REMIND_HOURS"]) * 3600
+    changed = sorted(problems) != sorted(previous)
+    reminder = problems and remind_s > 0 and now - state.get("last_alert", 0) > remind_s
+
+    if problems and (changed or reminder):
+        text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in problems)
+        text += "\n\n" + "\n".join(summary)
+        if send_telegram(cfg, text):
+            state["last_alert"] = now
+    elif not problems and previous:
+        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
+        state["last_alert"] = now
+
+    state["problems"] = problems
+    save_state(cfg["STATE_FILE"], state)
+
+
+if __name__ == "__main__":
+    main()

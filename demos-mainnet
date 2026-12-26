@@ -1,0 +1,322 @@
+#!/bin/bash
+# demos-mainnet: move a node set up with demos-node-setup.sh onto Demos beta mainnet.
+# Guide section 4.10.
+#
+#   demos-mainnet ~/mainnet.conf          switch, using the values in that file
+#   demos-mainnet --check ~/mainnet.conf  check the file and the release, change nothing
+#   demos-switch rollback                 undo (back to the version and settings from before)
+#
+# Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
+# Docker, built from the mainbeta branch:  ./run --docker --port 54550  (Demos team, Dec 2026).
+# It:
+#   1. backs up .env, peer list and identity        5. puts your identity and peer list in place
+#   2. checks out the release (branch or signed tag) 6. lets Docker publish the peer ports and
+#   3. checks the genesis files against the            opens them in UFW and demos-guard (sudo)
+#      published hashes                              7. creates ~/start-mainnet.sh, points the
+#   4. writes the mainnet .env settings                 monitor at the new port, runs node-doctor
+set -Eeuo pipefail
+
+NODE_DIR="$HOME/node"
+BACKUP_ROOT="$HOME/node-backup"
+LAST_FILE="$BACKUP_ROOT/last-switch"     # same format as demos-switch, so its rollback works
+export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
+
+info() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+trap 'printf "\033[31m  ✘ Stopped at line %s (%s)\033[0m\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+yes_no() { local r; read -r -p "  $1 [y/N]: " r </dev/tty; [[ "$r" == [yY]* ]]; }
+hex64() { [[ "$1" =~ ^(0x)?[0-9a-fA-F]{64}$ ]]; }
+strip0x() { echo "${1#0x}" | tr 'A-F' 'a-f'; }
+
+# ----------------------------------------------------------------------------- arguments
+CHECK_ONLY="no"; CONF=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --check) CHECK_ONLY="yes" ;;
+    -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
+    *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
+  esac
+  shift
+done
+[[ -n "$CONF" ]] || die "Give the settings file: demos-mainnet ~/mainnet.conf (start from mainnet.conf.example)."
+[[ $EUID -eq 0 ]] && die "Run this as the node user, not root (for example: su - demos, then demos-mainnet ...)."
+[[ -d "$NODE_DIR/.git" ]] || die "No node at $NODE_DIR. Set the server up with demos-node-setup.sh first."
+for c in git python3 sha256sum docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+docker info >/dev/null 2>&1 || die "This user can't use Docker. Log out and back in (docker group), or check 'sudo systemctl status docker'."
+
+# ----------------------------------------------------------------------------- settings
+KEYS="RELEASE_BRANCH RELEASE_TAG SIGNER_FINGERPRINTS NODE_PORT \
+GENESIS_FILE_SHA256 SNAPSHOT_MANIFEST_SHA256 EXPECTED_GENESIS_HASH EXPECTED_GENESIS_BLOCK_HASH \
+PEERLIST_FILE WHITELISTED_IPS IDENTITY_FILE HELIUS_API_KEY VALIDATOR_SOLANA_RPCS"
+for k in $KEYS; do printf -v "$k" '%s' ""; done
+[[ -f "$CONF" ]] || die "Settings file $CONF not found."
+CONF_DIR="$(cd "$(dirname "$CONF")" && pwd)"
+n=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+  n=$((n + 1)); line="${line%$'\r'}"
+  [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+  [[ "$line" =~ ^[[:space:]]*([A-Z0-9_]+)[[:space:]]*=(.*)$ ]] || die "$CONF line $n is not KEY=value: $line"
+  key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+  [[ " $KEYS " == *" $key "* ]] || die "$CONF line $n: unknown setting $key"
+  val="${val#"${val%%[![:space:]]*}"}"; val="${val%"${val##*[![:space:]]}"}"
+  [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]] && val="${BASH_REMATCH[1]}"
+  printf -v "$key" '%s' "$val"
+done < "$CONF"
+for k in PEERLIST_FILE IDENTITY_FILE; do   # relative paths are relative to the settings file
+  v="${!k}"; v="${v/#\~/$HOME}"
+  [[ -n "$v" && "$v" != /* ]] && v="$CONF_DIR/$v"
+  printf -v "$k" '%s' "$v"
+done
+ok "Read $CONF"
+
+RELEASE_BRANCH="${RELEASE_BRANCH:-}"; NODE_PORT="${NODE_PORT:-54550}"
+[[ -n "$RELEASE_TAG" && -n "$RELEASE_BRANCH" ]] && die "Set RELEASE_BRANCH or RELEASE_TAG, not both."
+[[ -n "$RELEASE_TAG$RELEASE_BRANCH" ]] || die "Set RELEASE_BRANCH (beta mainnet: mainbeta) or RELEASE_TAG in $CONF."
+REF="${RELEASE_TAG:-$RELEASE_BRANCH}"
+[[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || die "Release tag or branch has invalid characters: $REF"
+[[ "$NODE_PORT" =~ ^[0-9]{4,5}$ ]] || die "NODE_PORT must be a port number (beta mainnet: 54550)."
+OMNI_P=$((NODE_PORT + 1)); GOSSIP_P=$((9095 + NODE_PORT - 53550))
+for k in GENESIS_FILE_SHA256 SNAPSHOT_MANIFEST_SHA256 EXPECTED_GENESIS_HASH; do
+  hex64 "${!k}" || die "$k must be the 64 hex characters published by the Demos team."
+done
+if [[ -n "$EXPECTED_GENESIS_BLOCK_HASH" ]] && ! hex64 "$EXPECTED_GENESIS_BLOCK_HASH"; then
+  die "EXPECTED_GENESIS_BLOCK_HASH has ${#EXPECTED_GENESIS_BLOCK_HASH} characters, not 64 (cut off?). Ask the team for the full value, or leave it empty: the node then checks only EXPECTED_GENESIS_HASH."
+fi
+[[ -s "$PEERLIST_FILE" ]] || die "Peer list $PEERLIST_FILE is missing or empty. Save the list from the Demos team there first."
+python3 - "$PEERLIST_FILE" <<'PY' || die "$PEERLIST_FILE is not a valid peer list: a JSON object like {\"0x...pubkey\": \"http://host:54550\"}."
+import json, re, sys
+d = json.load(open(sys.argv[1]))
+assert isinstance(d, dict) and d
+for k, v in d.items():
+    assert re.fullmatch(r"(0x)?[0-9a-fA-F]{64}", k) and re.match(r"https?://", str(v))
+PY
+[[ -z "$IDENTITY_FILE" || -s "$IDENTITY_FILE" ]] || die "Identity file $IDENTITY_FILE is missing or empty."
+if [[ -n "$VALIDATOR_SOLANA_RPCS" ]]; then
+  IFS=',' read -ra _rpcs <<< "${VALIDATOR_SOLANA_RPCS// /}"
+  for r in "${_rpcs[@]}"; do [[ "$r" =~ ^https?://[^[:space:]]+$ ]] || die "VALIDATOR_SOLANA_RPCS entry is not a URL: $r"; done
+fi
+[[ -z "$HELIUS_API_KEY" ]] && warn "No HELIUS_API_KEY: the Demos team recommends your own (public Solana RPCs rate-limit)."
+
+cd "$NODE_DIR"
+OLD_URL="$(grep -E '^EXPOSED_URL=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | sed 's/^"//; s/"$//')"
+HOSTPART="$(sed -E 's#^(https?://[^:/]+).*#\1#' <<< "$OLD_URL")"
+[[ "$HOSTPART" =~ ^https?://[^/]+$ && "$HOSTPART" != *localhost* && "$HOSTPART" != *127.0.0.1* ]] \
+  || die "EXPOSED_URL in ~/node/.env must be your public address (e.g. http://123.456.789.10:53550); found '$OLD_URL'."
+NEW_URL="$HOSTPART:$NODE_PORT"
+
+# ----------------------------------------------------------------------------- nothing may be running
+running=""
+ss -ltn 2>/dev/null | grep -qE '[:.]53550[[:space:]]' && running="the testnet node (port 53550)"
+pgrep -u "$(id -u)" -f "bun.*src/index" >/dev/null 2>&1 && running="the testnet node"
+docker ps --format '{{.Names}}' | grep -qx "demos-node_$NODE_PORT" && running="the mainnet node (demos-node_$NODE_PORT)"
+if [[ -n "$running" && "$CHECK_ONLY" != yes ]]; then
+  die "$running is running. Stop it first (Ctrl+C once in its byobu window, and wait), then run this again."
+fi
+
+echo
+echo "  Release:     ${RELEASE_BRANCH:+branch $RELEASE_BRANCH}${RELEASE_TAG:+tag $RELEASE_TAG (signature checked)}"
+echo "  Node:        Docker, ./run --docker --port $NODE_PORT  (peer ports $NODE_PORT, $OMNI_P, $GOSSIP_P)"
+echo "  EXPOSED_URL: $NEW_URL"
+echo "  Identity:    ${IDENTITY_FILE:-keep current}    Peers: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$PEERLIST_FILE")"
+[[ "$CHECK_ONLY" == yes ]] && echo "  (--check: nothing on this server is changed)"
+if [[ "$CHECK_ONLY" != yes && -t 0 ]]; then
+  yes_no "Switch this node to beta mainnet now?" || { echo "  Cancelled."; exit 0; }
+fi
+
+# ----------------------------------------------------------------------------- 1. backup
+if [[ "$CHECK_ONLY" != yes ]]; then
+  info "1/7  Backing up settings and identity"
+  FROM="$(git branch --show-current)"; FROM="${FROM:-$(git rev-parse --short HEAD)}"
+  BACKUP="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)-before-mainnet"
+  mkdir -p "$BACKUP"; chmod 700 "$BACKUP_ROOT" "$BACKUP"
+  shopt -s nullglob dotglob
+  for f in .env demos_peerlist.json .demos_identity* "$HOME/.demos-monitor.env"; do [[ -e "$f" ]] && cp -p "$f" "$BACKUP/"; done
+  shopt -u nullglob dotglob
+  echo "$FROM $BACKUP" > "$LAST_FILE"
+  ok "Saved to $BACKUP (undo later with: demos-switch rollback)"
+fi
+
+# ----------------------------------------------------------------------------- 2. code
+info "2/7  Getting the release ($REF)"
+git fetch -q --tags --force origin
+if [[ -n "$RELEASE_TAG" ]]; then
+  git fetch -q origin stabilisation
+  git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null || die "Tag $RELEASE_TAG doesn't exist in the repository."
+  SIGNERS="$(git rev-parse --absolute-git-dir)/demos-allowed-signers"
+  git show origin/stabilisation:.github/allowed_signers > "$SIGNERS"
+  git config gpg.ssh.allowedSignersFile "$SIGNERS"
+  vout="$(git verify-tag "$RELEASE_TAG" 2>&1)" || die "Tag $RELEASE_TAG has no valid release signature:
+$vout"
+  fp="$(grep -oE 'SHA256:[A-Za-z0-9+/=]+' <<< "$vout" | head -n1)"
+  ok "Signed: $(grep -m1 'Good' <<< "$vout")"
+  if [[ -n "$SIGNER_FINGERPRINTS" ]]; then
+    [[ ",${SIGNER_FINGERPRINTS// /}," == *",$fp,"* ]] || die "Signed with $fp, not one of the announced fingerprints ($SIGNER_FINGERPRINTS). Don't run it; ask the Demos team."
+    ok "Signer fingerprint matches the announcement"
+  fi
+else
+  git show-ref --verify --quiet "refs/remotes/origin/$RELEASE_BRANCH" || die "Branch $RELEASE_BRANCH doesn't exist. Check the announcement."
+fi
+if [[ "$CHECK_ONLY" != yes ]]; then
+  git reset -q --hard
+  if [[ -n "$RELEASE_TAG" ]]; then git checkout -q --detach "$RELEASE_TAG"; else git checkout -q -B "$RELEASE_BRANCH" "origin/$RELEASE_BRANCH"; fi
+  ok "Now on $REF ($(git rev-parse --short HEAD)): $(git log -1 --format='%s' | cut -c1-70)"
+  SRC="."
+else
+  SRC="$(mktemp -d)"; trap 'rm -rf "$SRC"' EXIT
+  T="${RELEASE_TAG:-origin/$RELEASE_BRANCH}"
+  mkdir -p "$SRC/data/snapshot" "$SRC/docs/mainnet"
+  git show "$T:data/genesis.json" > "$SRC/data/genesis.json" 2>/dev/null || die "$REF has no data/genesis.json"
+  git show "$T:data/snapshot/manifest.json" > "$SRC/data/snapshot/manifest.json" 2>/dev/null || die "$REF has no data/snapshot/manifest.json"
+  git show "$T:docs/mainnet/parameters.env" > "$SRC/docs/mainnet/parameters.env" 2>/dev/null || true
+fi
+
+# ----------------------------------------------------------------------------- 3. genesis
+info "3/7  Genesis files (in the release, data/genesis.json and data/snapshot/)"
+got="$(sha256sum "$SRC/data/genesis.json" | cut -d' ' -f1)"
+[[ "$got" == "$(strip0x "$GENESIS_FILE_SHA256")" ]] || die "data/genesis.json sha256 is $got, not the published $GENESIS_FILE_SHA256. Don't start the node; ask the Demos team."
+ok "genesis.json matches the published sha256"
+got="$(sha256sum "$SRC/data/snapshot/manifest.json" | cut -d' ' -f1)"
+[[ "$got" == "$(strip0x "$SNAPSHOT_MANIFEST_SHA256")" ]] || die "Snapshot manifest sha256 is $got, not the published $SNAPSHOT_MANIFEST_SHA256. Don't start the node; ask the Demos team."
+ok "Snapshot manifest matches the published sha256"
+[[ -f "$SRC/docs/mainnet/parameters.env" ]] || die "$REF has no docs/mainnet/parameters.env (the mainnet parameter sheet)."
+
+if [[ "$CHECK_ONLY" == yes ]]; then
+  echo; ok "Check finished: the release and genesis files match the published values. Run without --check to switch."
+  exit 0
+fi
+
+# ----------------------------------------------------------------------------- 4. .env
+info "4/7  Mainnet settings in .env"
+set_env() {
+  if grep -qE "^[#[:space:]]*$1=" .env; then
+    awk -v k="$1" -v v="$2" '$0 ~ "^[#[:space:]]*" k "=" { if (!done) { print k "=" v; done=1 }; next } { print }' .env > .env.tmp && mv .env.tmp .env
+  else
+    echo "$1=$2" >> .env
+  fi
+}
+unset_env() { grep -vE "^$1=" .env > .env.tmp || true; mv .env.tmp .env; }
+while IFS= read -r line; do   # the release's must-match chain parameters (PROD=true and friends)
+  [[ "$line" =~ ^([A-Z0-9_]+)=(.*)$ ]] && set_env "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+done < docs/mainnet/parameters.env
+set_env PROD true
+set_env EXPOSED_URL "$NEW_URL"
+set_env EXPECTED_GENESIS_HASH "$(strip0x "$EXPECTED_GENESIS_HASH")"
+if [[ -n "$EXPECTED_GENESIS_BLOCK_HASH" ]]; then set_env EXPECTED_GENESIS_BLOCK_HASH "$(strip0x "$EXPECTED_GENESIS_BLOCK_HASH")"
+else unset_env EXPECTED_GENESIS_BLOCK_HASH; fi
+# The genesis files ship in the release (data/), checked above, and are built into the Docker
+# image. A path on this server would stop the Docker node; the relative path names the same
+# verified file both on the host (node-doctor) and inside the container (/app/data/genesis.json).
+set_env DEMOS_GENESIS_FILE data/genesis.json
+unset_env DEMOS_SNAPSHOT_DIR; unset_env SUDO_PUBKEY
+set_env TLSNOTARY_ENABLED false
+set_env TLSNOTARY_BIND 127.0.0.1
+for k in WHITELISTED_IPS HELIUS_API_KEY VALIDATOR_SOLANA_RPCS; do [[ -n "${!k}" ]] && set_env "$k" "${!k}"; done
+chmod 600 .env
+for f in .env.local .env.production .env.development; do
+  [[ -e "$f" ]] && { mv "$f" "$BACKUP/"; warn "Moved $f to the backup (it would override .env)"; }
+done
+ok "PROD=true, EXPOSED_URL=$NEW_URL, genesis hash pinned, chain parameters set"
+
+# ----------------------------------------------------------------------------- 5. identity + peers
+info "5/7  Identity and peer list"
+if [[ -n "$IDENTITY_FILE" ]]; then
+  shopt -s nullglob dotglob
+  for f in .demos_identity*; do mv "$f" "$BACKUP/"; done
+  shopt -u nullglob dotglob
+  install -m 600 "$IDENTITY_FILE" .demos_identity
+  ok "Identity installed as ~/node/.demos_identity (old one kept in the backup)"
+  warn "Delete the copy at $IDENTITY_FILE once the node runs (keep your encrypted backup elsewhere)."
+elif [[ -s .demos_identity ]]; then
+  chmod 600 .demos_identity
+  ok "Keeping the current identity (readable by you only)"
+else
+  warn "No identity yet: the node creates one on first start. Back it up afterwards (guide 8.2)."
+fi
+if docker volume inspect "demos_node_state_$NODE_PORT" >/dev/null 2>&1; then
+  warn "A mainnet volume from an earlier run exists. If it holds a different identity, ./run stops and says how to fix it."
+fi
+cp "$PEERLIST_FILE" demos_peerlist.json
+ok "Mainnet peer list installed (./run copies it into the node's container)"
+
+# ----------------------------------------------------------------------------- 6. ports
+info "6/7  Peer ports $NODE_PORT, $OMNI_P, $GOSSIP_P (sudo)"
+echo "  The node runs in Docker. This setup makes Docker ports private unless opened on purpose,"
+echo "  so these three are opened in each layer: Docker, UFW (incl. its Docker rules) and demos-guard."
+sudo -v || die "This step needs sudo (your user's password)."
+DAEMON_STATE="$(sudo python3 - <<'PY'
+import json, os
+p = "/etc/docker/daemon.json"
+cfg = json.load(open(p)) if os.path.exists(p) and os.path.getsize(p) else {}
+changed = False
+if cfg.get("ip") == "127.0.0.1":
+    del cfg["ip"]; changed = True
+net = cfg.get("default-network-opts", {})
+bridge = net.get("bridge", {})
+if bridge.get("com.docker.network.bridge.host_binding_ipv4") == "127.0.0.1":
+    del bridge["com.docker.network.bridge.host_binding_ipv4"]; changed = True
+    if not bridge: net.pop("bridge", None)
+    if not net: cfg.pop("default-network-opts", None)
+if changed:
+    os.replace(p, p + ".before-mainnet")
+    with open(p, "w") as f: json.dump(cfg, f, indent=2)
+print("changed" if changed else "unchanged")
+PY
+)"
+if [[ "$DAEMON_STATE" == changed ]]; then
+  sudo systemctl restart docker
+  ok "Docker no longer forces published ports onto 127.0.0.1 (old settings: /etc/docker/daemon.json.before-mainnet)"
+else
+  ok "Docker port settings already allow publishing"
+fi
+for p in "$NODE_PORT" "$OMNI_P" "$GOSSIP_P"; do
+  sudo ufw allow "$p/tcp" >/dev/null
+  sudo ufw route allow proto tcp from any to any port "$p" >/dev/null
+done
+ok "UFW: $NODE_PORT, $OMNI_P, $GOSSIP_P open (host and Docker-routed)"
+if command -v demos-guard >/dev/null; then
+  for p in "$NODE_PORT" "$OMNI_P" "$GOSSIP_P"; do sudo demos-guard allow "$p" >/dev/null 2>&1 || true; done
+  ok "demos-guard: $NODE_PORT, $OMNI_P, $GOSSIP_P allowed"
+fi
+
+# ----------------------------------------------------------------------------- 7. start script, monitor, doctor
+info "7/7  Start script, monitor and pre-flight check"
+cat > "$HOME/start-mainnet.sh" <<EOF
+#!/bin/bash
+# Starts the beta mainnet node in Docker (Demos team's command). Run inside byobu; Ctrl+C stops it.
+cd ~/node || exit 1
+exec ./run --docker --port $NODE_PORT "\$@"
+EOF
+chmod 755 "$HOME/start-mainnet.sh"
+ok "Created ~/start-mainnet.sh"
+if [[ -f "$HOME/.demos-monitor.env" ]]; then
+  if grep -qE '^NODE_URL=' "$HOME/.demos-monitor.env"; then
+    sed -i "s|^NODE_URL=.*|NODE_URL=http://localhost:$NODE_PORT|" "$HOME/.demos-monitor.env"
+  else
+    echo "NODE_URL=http://localhost:$NODE_PORT" >> "$HOME/.demos-monitor.env"
+  fi
+  ok "Telegram monitor now watches port $NODE_PORT"
+fi
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  warn "Tracked files differ from the release:"; git status --short --untracked-files=no | sed 's/^/      /'
+fi
+if [[ -x scripts/node-doctor ]]; then
+  ./scripts/node-doctor --production --env-from env || warn "node-doctor reported problems above: fix every FAIL (read every WARN) before starting."
+fi
+
+cat <<EOF
+
+=============================================================================
+  Switched to beta mainnet ($REF). Backup: $BACKUP
+=============================================================================
+  Start it in byobu (the first start builds the Docker image: several minutes):
+      ~/start-mainnet.sh
+  Check:   curl -s http://localhost:$NODE_PORT/info | head -c 400
+  Logs:    docker logs -f demos-node_$NODE_PORT
+  Stop:    Ctrl+C in its byobu window
+
+  Undo: stop it, run  demos-switch rollback , then start testnet with ~/start-node.sh
+EOF
+exit 0

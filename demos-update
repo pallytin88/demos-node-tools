@@ -1,0 +1,284 @@
+#!/bin/bash
+# demos-update: keeps the Demos helper tools on this VPS up to date from GitHub.
+#
+#   sudo demos-update                 check for new versions and install them
+#   sudo demos-update --check         show what would change, change nothing
+#   sudo demos-update --status        where updates come from and when it last ran
+#   sudo demos-update --auto on|off   daily automatic updates (on by default after setup)
+#   sudo demos-update --rollback      put back the versions from before the last update
+#
+# First install on a server that was set up before demos-update existed:
+#   curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/demos-update | sudo bash -s -- --install
+#
+# It updates only the helper tools: demos-switch, demos-mainnet, demos-monitor, demos-guard,
+# demos-update itself, the setup script (/root/demos-node-setup.sh) and the beta mainnet
+# settings (/usr/local/share/demos/). It never stops, restarts or changes the node; the node's
+# own code is updated by ./run. Every file is checked against SHA256SUMS, and SHA256SUMS
+# against the publisher's SSH signature, before anything is replaced.
+set -Eeuo pipefail
+
+# Filled in by publish.sh; /etc/demos-update.conf can override them.
+TOOLS_REPO="pallytin88/demos-node-tools"
+TOOLS_BRANCH="main"
+TOOLS_SIGNER=""
+
+CONF=/etc/demos-update.conf
+STATE=/var/lib/demos-update
+LOG=/var/log/demos-update.log
+NOTIFY_ENV=""
+TOOLS_BASE_URL=""      # optional mirror (or file:// for testing) instead of GitHub
+
+# source name | installed path | mode | when: always = install if missing, exists = only update
+FILES=(
+  "demos-switch|/usr/local/bin/demos-switch|755|always"
+  "demos-mainnet|/usr/local/bin/demos-mainnet|755|always"
+  "demos-monitor.py|/usr/local/bin/demos-monitor|755|exists"
+  "demos-guard|/usr/local/sbin/demos-guard|755|exists"
+  "demos-node-setup.sh|/root/demos-node-setup.sh|700|always"
+  "mainnet.conf|/usr/local/share/demos/mainnet.conf|644|always"
+  "mainnet_peerlist.json|/usr/local/share/demos/mainnet_peerlist.json|644|always"
+  "demos-update|/usr/local/sbin/demos-update|755|always"
+)
+
+QUIET=""
+say()  { [[ -n "$QUIET" ]] || printf '%s\n' "$*"; log "$*"; }
+ok()   { [[ -n "$QUIET" ]] || printf '  \033[32m✔\033[0m %s\n' "$*"; log "ok: $*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*" >&2; log "warning: $*"; }
+die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; log "error: $*"; notify "⚠️ demos-update on $(hostname): $*"; exit 1; }
+log()  { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG" 2>/dev/null || true; }
+
+# Safe KEY=value reader: only these keys, nothing is executed.
+read_conf() {
+  [[ -f "$CONF" ]] || return 0
+  local line key val
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"; val="${BASH_REMATCH[2]}"
+    if [[ "$val" =~ ^\'(.*)\'$ || "$val" =~ ^\"(.*)\"$ ]]; then val="${BASH_REMATCH[1]}"; fi
+    case "$key" in
+      TOOLS_REPO|TOOLS_BRANCH|TOOLS_SIGNER|NOTIFY_ENV|TOOLS_BASE_URL) printf -v "$key" '%s' "$val" ;;
+    esac
+  done < "$CONF"
+}
+
+notify() {
+  local env="$NOTIFY_ENV" token chat name
+  [[ -n "$env" && -r "$env" ]] || return 0
+  token=$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' "$env" | tail -n1 | tr -d "\"'\r")
+  chat=$(sed -n 's/^TELEGRAM_CHAT_ID=//p' "$env" | tail -n1 | tr -d "\"'\r")
+  name=$(sed -n 's/^NODE_NAME=//p' "$env" | tail -n1 | tr -d "\"'\r")
+  [[ -n "$token" && -n "$chat" ]] || return 0
+  local text="${1//$(hostname)/${name:-$(hostname)}}"
+  curl -fsS --max-time 15 "https://api.telegram.org/bot$token/sendMessage" \
+    --data-urlencode "chat_id=$chat" --data-urlencode "text=$text" >/dev/null 2>&1 || true
+}
+
+hash_of() { sha256sum "$1" 2>/dev/null | cut -c1-64; }
+
+check_file() {  # check_file SOURCE_NAME PATH: syntax check by file type
+  case "$1" in
+    *.py) python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$2" ;;
+    *.json) python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$2" ;;
+    *.conf) ! grep -q $'\r' "$2" ;;
+    *) bash -n "$2" ;;
+  esac
+}
+
+timer_units() {
+  cat > /etc/systemd/system/demos-update.service <<'EOF'
+[Unit]
+Description=Update the Demos helper tools from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/demos-update --quiet
+EOF
+  cat > /etc/systemd/system/demos-update.timer <<'EOF'
+[Unit]
+Description=Daily update check for the Demos helper tools
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+}
+
+set_auto() {
+  case "$1" in
+    on)  timer_units; systemctl enable --now demos-update.timer >/dev/null 2>&1
+         ok "Automatic updates on: checked once a day" ;;
+    off) systemctl disable --now demos-update.timer >/dev/null 2>&1 || true
+         ok "Automatic updates off. Run 'sudo demos-update' to update by hand." ;;
+    *)   die "Use --auto on or --auto off" ;;
+  esac
+}
+
+write_conf() {
+  local env="$NOTIFY_ENV"
+  if [[ -z "$env" ]]; then
+    for f in /home/*/.demos-monitor.env; do [[ -f "$f" ]] && { env="$f"; break; }; done
+  fi
+  cat > "$CONF" <<EOF
+# demos-update settings (see: demos-update --help)
+TOOLS_REPO=$TOOLS_REPO
+TOOLS_BRANCH=$TOOLS_BRANCH
+TOOLS_SIGNER=$TOOLS_SIGNER
+# Telegram settings used for update messages (the monitor's file)
+NOTIFY_ENV=$env
+EOF
+  chmod 644 "$CONF"
+  NOTIFY_ENV="$env"
+}
+
+status() {
+  echo "  Updates from : github.com/$TOOLS_REPO (branch $TOOLS_BRANCH)${TOOLS_BASE_URL:+  mirror: $TOOLS_BASE_URL}"
+  if [[ -n "$TOOLS_SIGNER" ]]; then echo "  Signed by    : ${TOOLS_SIGNER:0:28}...${TOOLS_SIGNER: -12}"
+  else echo "  Signed by    : (no signer set: files are checked against SHA256SUMS only)"; fi
+  echo "  Installed    : $(cat "$STATE/commit" 2>/dev/null || echo unknown) (serial $(cat "$STATE/serial" 2>/dev/null || echo none))"
+  echo "  Last check   : $(cat "$STATE/last-check" 2>/dev/null || echo never)"
+  if systemctl is-enabled demos-update.timer >/dev/null 2>&1; then
+    echo "  Automatic    : on (next: $(systemctl show demos-update.timer -p NextElapseUSecRealtime --value 2>/dev/null || echo '?'))"
+  else echo "  Automatic    : off"; fi
+  echo "  Log          : $LOG"
+}
+
+rollback() {
+  local prev="$STATE/previous" n=0
+  [[ -d "$prev" ]] && compgen -G "$prev/*" >/dev/null || die "No earlier versions saved yet."
+  local entry src dest mode when
+  for entry in "${FILES[@]}"; do
+    IFS='|' read -r src dest mode when <<< "$entry"
+    [[ -f "$prev/$src" ]] || continue
+    install -D -m "$mode" "$prev/$src" "$dest.tmp.$$" && mv -f "$dest.tmp.$$" "$dest"
+    ok "Restored $dest"; n=$((n+1))
+  done
+  rm -f "$STATE/serial"
+  ok "$n file(s) restored. Automatic updates may install the newer versions again: use --auto off to stop that."
+}
+
+# ----------------------------------------------------------------------------- main
+MODE=update; AUTO_ARG=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check) MODE=check ;;
+    --status) MODE=status ;;
+    --quiet) QUIET=1 ;;
+    --install) MODE=install ;;
+    --rollback) MODE=rollback ;;
+    --auto) MODE=auto; AUTO_ARG="${2:-}"; shift ;;
+    --no-auto) NO_AUTO=1 ;;
+    -h|--help) sed -n '2,20p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "Unknown option: $1 (see --help)" ;;
+  esac
+  shift
+done
+
+[[ $EUID -eq 0 ]] || { echo "Run it with sudo:  sudo demos-update $*"; exit 1; }
+mkdir -p "$STATE"
+read_conf
+[[ "$TOOLS_REPO" == YOUR-GITHUB-NAME/* && -z "$TOOLS_BASE_URL" ]] && die "No GitHub repository is set. Put TOOLS_REPO=owner/repo in $CONF."
+
+case "$MODE" in
+  status) status; exit 0 ;;
+  auto) set_auto "$AUTO_ARG"; exit 0 ;;
+  rollback) rollback; exit 0 ;;
+  install) write_conf ;;
+esac
+
+exec 9>/run/demos-update.lock
+flock -n 9 || die "Another demos-update is running."
+command -v curl >/dev/null || die "curl is missing: sudo apt install curl"
+
+# Pin one commit, so every file comes from the same version (raw files are cached for minutes).
+COMMIT=""
+if [[ -n "$TOOLS_BASE_URL" ]]; then
+  BASE="$TOOLS_BASE_URL"; COMMIT="mirror"
+else
+  COMMIT=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' \
+           "https://api.github.com/repos/$TOOLS_REPO/commits/$TOOLS_BRANCH" 2>/dev/null || true)
+  [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || COMMIT="$TOOLS_BRANCH"
+  BASE="https://raw.githubusercontent.com/$TOOLS_REPO/$COMMIT"
+fi
+
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+fetch() { curl -fsSL --retry 3 --max-time 120 -o "$TMP/$1" "$BASE/$1"; }
+
+fetch SHA256SUMS || die "Couldn't download SHA256SUMS from github.com/$TOOLS_REPO ($TOOLS_BRANCH). Is the repository public?"
+if [[ -n "$TOOLS_SIGNER" ]]; then
+  fetch SHA256SUMS.sig || die "SHA256SUMS.sig is missing in the repository: refusing to update unsigned files."
+  printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$TMP/allowed_signers"
+  ssh-keygen -Y verify -f "$TMP/allowed_signers" -I demos-tools -n demos-tools \
+    -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1 \
+    || die "SIGNATURE CHECK FAILED for SHA256SUMS: nothing was changed. The files on GitHub were not signed by the expected key."
+  ok "Signature checked"
+else
+  warn "No signer set: files are only checked against SHA256SUMS."
+fi
+
+SERIAL=$(sed -n 's/^# serial \([0-9][0-9]*\).*/\1/p' "$TMP/SHA256SUMS" | head -n1)
+OLD_SERIAL=$(cat "$STATE/serial" 2>/dev/null || echo 0)
+if [[ -n "$SERIAL" && "$SERIAL" -lt "$OLD_SERIAL" ]]; then
+  die "The published version ($SERIAL) is older than the installed one ($OLD_SERIAL): refusing to go back. Use --rollback to downgrade on purpose."
+fi
+
+CHANGED=(); NEW=(); entry=""
+for entry in "${FILES[@]}"; do
+  IFS='|' read -r src dest mode when <<< "$entry"
+  want=$(awk -v f="$src" '$0 !~ /^#/ && $2 == f {print $1; exit}' "$TMP/SHA256SUMS")
+  [[ -n "$want" ]] || continue
+  [[ -e "$dest" || "$when" == always ]] || continue
+  [[ "$(hash_of "$dest")" == "$want" ]] && continue
+  fetch "$src" || die "Couldn't download $src."
+  [[ "$(hash_of "$TMP/$src")" == "$want" ]] || die "CHECKSUM MISMATCH for $src: nothing was changed."
+  check_file "$src" "$TMP/$src" || die "$src failed its syntax check: nothing was changed."
+  CHANGED+=("$entry")
+  NEW+=("${dest##*/}")
+done
+
+date '+%F %T' > "$STATE/last-check"
+if [[ ${#CHANGED[@]} -eq 0 ]]; then
+  ok "Everything is up to date ($COMMIT)"
+  [[ -n "$SERIAL" ]] && echo "$SERIAL" > "$STATE/serial"
+  [[ "$MODE" == install && -z "${NO_AUTO:-}" ]] && set_auto on
+  exit 0
+fi
+
+if [[ "$MODE" == check ]]; then
+  echo "  New versions available (github.com/$TOOLS_REPO @ ${COMMIT:0:12}):"
+  for e in "${CHANGED[@]}"; do IFS='|' read -r src dest _ _ <<< "$e"; echo "    $dest"; done
+  echo "  Install them with:  sudo demos-update"
+  exit 0
+fi
+
+# Replace each file atomically (rename), keeping the old one for --rollback.
+rm -rf "$STATE/previous.new"; mkdir -p "$STATE/previous.new"
+for e in "${CHANGED[@]}"; do
+  IFS='|' read -r src dest mode _ <<< "$e"
+  [[ -f "$dest" ]] && cp -p "$dest" "$STATE/previous.new/$src"
+done
+for e in "${CHANGED[@]}"; do
+  IFS='|' read -r src dest mode _ <<< "$e"
+  install -D -m "$mode" "$TMP/$src" "$dest.tmp.$$"
+  mv -f "$dest.tmp.$$" "$dest"
+  ok "Updated $dest"
+done
+if compgen -G "$STATE/previous.new/*" >/dev/null; then
+  rm -rf "$STATE/previous"; mv "$STATE/previous.new" "$STATE/previous"
+else rm -rf "$STATE/previous.new"; fi
+[[ -n "$SERIAL" ]] && echo "$SERIAL" > "$STATE/serial"
+echo "$COMMIT" > "$STATE/commit"
+log "updated to $COMMIT: ${NEW[*]}"
+notify "🔄 Demos tools updated on $(hostname): ${NEW[*]}"
+ok "${#CHANGED[@]} file(s) updated. The node itself was not touched."
+
+[[ "$MODE" == install && -z "${NO_AUTO:-}" ]] && set_auto on
+exit 0

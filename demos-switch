@@ -1,0 +1,219 @@
+#!/bin/bash
+# demos-switch: move a Demos node to another branch or commit (for example beta mainnet),
+# keeping its settings and identity. Guide section 4.10.
+#
+#   demos-switch status                       current branch, commit and Bun version
+#   demos-switch BRANCH|COMMIT [options]      switch (stop the node first)
+#   demos-switch rollback                     go back to the version before the last switch
+#
+# Options:
+#   --new-identity      start with a new node identity (old one is kept in the backup)
+#   --peerlist FILE     use this peer list (for example the mainnet list from the Demos team)
+#   --yes               don't ask for confirmation
+#
+# Run it as the node user (not root), with the node stopped.
+set -Eeuo pipefail
+
+NODE_DIR="$HOME/node"
+BACKUP_ROOT="$HOME/node-backup"
+LAST_FILE="$BACKUP_ROOT/last-switch"
+export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
+
+info() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+trap 'printf "\033[31m  ✘ Stopped at line %s (%s)\033[0m\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
+
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+[[ $EUID -eq 0 ]] && die "Run this as the node user, not root (for example: su - demos, then demos-switch ...)."
+[[ -d "$NODE_DIR/.git" ]] || die "No node repository at $NODE_DIR."
+cd "$NODE_DIR"
+
+current_ref() {
+  local b; b=$(git branch --show-current)
+  if [[ -n "$b" ]]; then echo "$b"; else git rev-parse --short HEAD; fi
+}
+
+show_status() {
+  echo "Branch:  $(git branch --show-current || true)"
+  echo "Commit:  $(git log -1 --format='%h %cd %s' --date=short)"
+  echo "Bun:     $(bun --version 2>/dev/null || echo 'not found')"
+  [[ -f .bun-version ]] && echo "Pinned:  bun $(tr -d '[:space:]' < .bun-version)"
+  [[ -f "$LAST_FILE" ]] && echo "Before last switch: $(cut -d' ' -f1 "$LAST_FILE") (backup $(cut -d' ' -f2 "$LAST_FILE"))"
+  return 0
+}
+
+node_running() {
+  ss -ltn 2>/dev/null | grep -qE '[:.]53550[[:space:]]' && return 0
+  pgrep -u "$(id -u)" -f "bun.*src/index" >/dev/null 2>&1 && return 0
+  return 1
+}
+
+# ----------------------------------------------------------------------------- arguments
+TARGET=""; NEW_ID="no"; PEERLIST=""; YES="no"; ROLLBACK="no"
+[[ $# -eq 0 ]] && usage 1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage 0 ;;
+    status) show_status; exit 0 ;;
+    rollback) ROLLBACK="yes" ;;
+    --new-identity) NEW_ID="yes" ;;
+    --peerlist) [[ $# -ge 2 ]] || die "--peerlist needs a file"; PEERLIST=$(realpath "$2"); shift ;;
+    --yes|-y) YES="yes" ;;
+    -*) die "Unknown option $1 (see demos-switch --help)" ;;
+    *) [[ -z "$TARGET" ]] || die "Give only one branch or commit"; TARGET="$1" ;;
+  esac
+  shift
+done
+
+RESTORE_FROM=""
+if [[ "$ROLLBACK" == "yes" ]]; then
+  [[ -f "$LAST_FILE" ]] || die "Nothing to roll back to (no earlier switch recorded)."
+  read -r TARGET RESTORE_FROM < "$LAST_FILE"
+  [[ -d "$RESTORE_FROM" ]] || die "Backup folder $RESTORE_FROM is missing."
+fi
+[[ -n "$TARGET" ]] || usage 1
+[[ "$TARGET" =~ ^[A-Za-z0-9._/-]+$ ]] || die "That doesn't look like a branch name or commit ID: $TARGET"
+[[ -z "$PEERLIST" || -s "$PEERLIST" ]] || die "Peer list file $PEERLIST is missing or empty."
+if [[ -n "$PEERLIST" ]]; then
+  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$PEERLIST" 2>/dev/null \
+    || die "$PEERLIST is not valid JSON; check the peer list you were given."
+fi
+
+node_running && die "The node is still running. Stop it first (in its byobu window press Ctrl+C once and wait), then run this again."
+
+# ----------------------------------------------------------------------------- find the target
+info "Looking up $TARGET"
+git fetch --all --tags --prune -q
+if git show-ref --verify --quiet "refs/remotes/origin/$TARGET"; then
+  KIND="branch"
+elif git rev-parse --verify --quiet "$TARGET^{commit}" >/dev/null; then
+  KIND="commit"
+else
+  die "No branch or commit called '$TARGET' in the repository. Check the name in the announcement."
+fi
+FROM=$(current_ref)
+ok "Found $KIND $TARGET ($(git log -1 --format='%h %cd %s' --date=short "$( [[ $KIND == branch ]] && echo "origin/$TARGET" || echo "$TARGET")"))"
+
+echo
+echo "  This will:"
+echo "    - back up .env, the peer list and your identity to $BACKUP_ROOT"
+echo "    - switch the code from $FROM to $TARGET (local code edits are discarded)"
+echo "    - put your settings back, keep internal ports private, update Bun and dependencies"
+[[ "$NEW_ID" == "yes" ]] && echo "    - start with a NEW identity (the old one stays in the backup)"
+[[ -n "$PEERLIST" ]] && echo "    - use the peer list from $PEERLIST"
+[[ -n "$RESTORE_FROM" ]] && echo "    - restore settings, peer list and identity from $RESTORE_FROM"
+if [[ "$YES" != "yes" ]]; then
+  read -r -p "  Continue? [y/N]: " a
+  [[ "${a,,}" == y || "${a,,}" == yes ]] || { echo "  Cancelled."; exit 0; }
+fi
+
+# ----------------------------------------------------------------------------- 1. backup
+info "1/6  Backing up settings and identity"
+BACKUP="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)-$(echo "$FROM" | tr '/' '_')"
+n=2; base="$BACKUP"; while [[ -e "$BACKUP" ]]; do BACKUP="$base-$n"; n=$((n + 1)); done
+mkdir -p "$BACKUP"; chmod 700 "$BACKUP_ROOT" "$BACKUP"
+shopt -s nullglob dotglob
+SAVED=()
+for f in .env demos_peerlist.json .demos_identity*; do
+  cp -p "$f" "$BACKUP/"; SAVED+=("$f")
+done
+shopt -u dotglob
+[[ ${#SAVED[@]} -gt 0 ]] || warn "Nothing to back up (no .env, peer list or identity yet)."
+ok "Saved ${SAVED[*]:-nothing} to $BACKUP"
+echo "$FROM $BACKUP" > "$LAST_FILE"
+
+# ----------------------------------------------------------------------------- 2. switch code
+info "2/6  Switching the code to $TARGET"
+git reset --hard -q
+if [[ "$KIND" == "branch" ]]; then
+  git checkout -q -B "$TARGET" "origin/$TARGET"
+else
+  git checkout -q --detach "$TARGET"
+fi
+ok "Now on $(current_ref): $(git log -1 --format='%h %s')"
+
+# ----------------------------------------------------------------------------- 3. restore
+info "3/6  Putting your settings back"
+SRC="$BACKUP"; [[ -n "$RESTORE_FROM" ]] && SRC="$RESTORE_FROM"
+[[ -f "$SRC/.env" ]] && cp -p "$SRC/.env" .env && ok ".env restored"
+if [[ -n "$RESTORE_FROM" && -f "$SRC/.demos-monitor.env" ]]; then
+  cp -p "$SRC/.demos-monitor.env" "$HOME/.demos-monitor.env" && ok "Telegram monitor settings restored"
+fi
+if [[ -n "$PEERLIST" ]]; then
+  cp "$PEERLIST" demos_peerlist.json && ok "Peer list replaced with $PEERLIST"
+elif [[ -f "$SRC/demos_peerlist.json" ]]; then
+  cp -p "$SRC/demos_peerlist.json" demos_peerlist.json && ok "Peer list restored (replace it if the Demos team gave a new one)"
+fi
+rm -f .demos_identity*
+if [[ "$NEW_ID" == "yes" ]]; then
+  ok "Old identity left in the backup; the node creates a new one when it starts"
+else
+  restored=0
+  for f in "$SRC"/.demos_identity*; do cp -p "$f" .; restored=1; done
+  [[ $restored -eq 1 ]] && ok "Identity restored" || warn "No identity in the backup; the node will create one"
+fi
+chmod 600 .env .demos_identity* 2>/dev/null || true
+shopt -u nullglob
+
+# ----------------------------------------------------------------------------- 4. private ports
+info "4/6  Internal ports"
+ok "Docker keeps container ports on 127.0.0.1 (set up by demos-node-setup.sh); the repo's files stay unedited, so updates don't conflict"
+
+# ----------------------------------------------------------------------------- 5. bun + deps
+info "5/6  Bun version and dependencies"
+if [[ -f .bun-version ]]; then
+  want=$(tr -d '[:space:]' < .bun-version); have=$(bun --version 2>/dev/null || echo none)
+  if [[ "$want" != "$have" ]]; then
+    echo "  Installing Bun $want (had $have)"
+    curl -fsSL https://bun.sh/install | bash -s "bun-v$want" >/dev/null
+  fi
+fi
+ok "Bun $(bun --version)"
+DEPS=""; for d in ./scripts/install-deps.sh ./install-deps.sh; do [[ -x $d ]] && { DEPS=$d; break; }; done
+if [[ -n "$DEPS" ]]; then
+  echo "  Running $DEPS (it may ask for your sudo password)"
+  "$DEPS" || warn "$DEPS reported an error; check INSTALL.md if the node fails to start"
+fi
+if [[ "$DEPS" != ./scripts/install-deps.sh ]]; then   # newer branches: install-deps already ran a frozen install
+  bun install
+  bun pm trust --all >/dev/null 2>&1 || warn "bun pm trust reported an error (the @ston-fi/api pnpm message is harmless)"
+fi
+ok "Dependencies installed"
+
+# ----------------------------------------------------------------------------- 6. new settings
+info "6/6  Checking for new .env settings"
+EXAMPLE=""; for e in .env.example env.example; do [[ -f $e ]] && { EXAMPLE=$e; break; }; done
+if [[ -n "$EXAMPLE" && -f .env ]]; then
+  missing=$(comm -13 <(grep -oE '^[A-Z0-9_]+' .env | sort -u) <(grep -oE '^[A-Z0-9_]+' "$EXAMPLE" | sort -u) || true)
+  if [[ -n "$missing" ]]; then
+    warn "This version has settings your .env doesn't have yet (ask the Demos team what to set):"
+    echo "$missing" | sed 's/^/      /'
+  else
+    ok "No new settings"
+  fi
+fi
+
+cat <<EOF
+
+=============================================================================
+  Switched to $TARGET.  Backup: $BACKUP
+=============================================================================
+  Start the node in byobu:
+    - joining a NEW network (for example beta mainnet): ~/start-node.sh -c true
+      (clears the old local chain data, this one time only)
+    - same network, just a new version: a release may add database changes.
+      Back up first (guide 8), then follow docs/runbooks/database-migrations.md
+      in ~/node, and start with:                         ~/start-node.sh
+
+  Joining beta mainnet (mainbeta)? It also needs the genesis files and hashes from
+  the Demos release announcement in ~/node/.env first: ~/start-node.sh lists what's
+  missing (guide 4.10).
+
+  Check after 5-10 minutes:  curl -s http://localhost:53550/info | head -c 400
+  Changed your mind?          demos-switch rollback
+EOF
+[[ "$NEW_ID" == "yes" ]] && echo "  New identity: back it up once the node has started (guide 8.2)."
+exit 0
