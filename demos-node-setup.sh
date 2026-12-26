@@ -71,6 +71,78 @@ as_user() {
     bash -c "export PATH=\"\$HOME/.bun/bin:\$HOME/.cargo/bin:\$PATH\"; cd \"\$HOME\"; $1"
 }
 
+# True only if the file holds exactly one primary key, with this fingerprint.
+key_matches() {
+  local got
+  got=$(gpg --show-keys --with-colons "$1" 2>/dev/null | awk -F: '$1=="pub"{p=1} $1=="fpr"&&p{print $10; p=0}')
+  [[ "$got" == "$2" ]]
+}
+DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+NODESOURCE_KEY_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
+
+# Bun from its GitHub release, installed only if the release's checksum list carries the
+# signature of Bun's release key (the one in Bun's official Dockerfile).
+install_bun() {
+  local v="$1" key=F3DCC08A8572C0749B3E18888EAB4D40A7B22B59 t zip url
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "  Not a Bun version: $v" >&2; return 1; }
+  case "$(uname -m)" in
+    x86_64) zip=bun-linux-x64; grep -q avx2 /proc/cpuinfo || zip=bun-linux-x64-baseline ;;
+    aarch64) zip=bun-linux-aarch64 ;;
+    *) echo "  No Bun build for $(uname -m)" >&2; return 1 ;;
+  esac
+  t=$(mktemp -d) || return 1
+  url="https://github.com/oven-sh/bun/releases/download/bun-v$v"
+  mkdir -m 700 "$t/gpg"
+  cat > "$t/bun.key" <<'BUNKEY'
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEY9GQFhYJKwYBBAHaRw8BAQdAkppAqaXl0RkROz6NfdvlwYd2UuUVfHLk2NNY
+IzEdnT+0GVJvYm9idW4gPHJvYm9idW5Ab3Zlbi5zaD6IkwQTFgoAOxYhBPPcwIqF
+csB0mz4YiI6rTUCnsitZBQJj0ZAWAhsDBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4H
+AheAAAoJEI6rTUCnsitZ96UBAMvwCLD6Ud1RZkpvvnGUU+idHt2hcNmYU2d0XxDI
+HQ0rAQCA9VFOtjZefQkfhDzgIgnEEdSFXaMiyY+D+LP8awNMCrg4BGPRkBYSCisG
+AQQBl1UBBQEBB0BpfePYSOEx8PihYkNXjlK5YT89CGHjEK5etleaB9i6OwMBCAeI
+eAQYFgoAIBYhBPPcwIqFcsB0mz4YiI6rTUCnsitZBQJj0ZAWAhsMAAoJEI6rTUCn
+sitZvhAA/j4SQxOCLheRG86A2181WAP4qLS1qxSw+fCf28DgiPfbAQCL0kcel+M9
+qbRIlMnwn6TwlQgN9w1qqlSnA9CbKXT9Aw==
+=dGV6
+-----END PGP PUBLIC KEY BLOCK-----
+BUNKEY
+  if ! { curl -fsSL --retry 3 -o "$t/sums.asc" "$url/SHASUMS256.txt.asc" &&
+         curl -fsSL --retry 3 -o "$t/$zip.zip" "$url/$zip.zip" &&
+         gpg --homedir "$t/gpg" --batch -q --import "$t/bun.key" &&
+         gpg --homedir "$t/gpg" --batch --status-fd 3 --output "$t/sums" --decrypt "$t/sums.asc" 3> "$t/status" 2>/dev/null &&
+         grep -q "^\[GNUPG:\] VALIDSIG .* $key\$" "$t/status" &&
+         (cd "$t" && grep " $zip.zip\$" sums | sha256sum -c --status -) &&
+         unzip -q "$t/$zip.zip" -d "$t" &&
+         [[ "$("$t/$zip/bun" --version)" == "$v" ]]; }; then
+    echo "  Bun $v could not be verified: not installed." >&2
+    rm -rf "$t"; return 1
+  fi
+  mkdir -p "$HOME/.bun/bin" && install -m 755 "$t/$zip/bun" "$HOME/.bun/bin/bun" && ln -sf bun "$HOME/.bun/bin/bunx" || return 1
+  grep -q BUN_INSTALL "$HOME/.bashrc" 2>/dev/null ||
+    printf '\n# bun\nexport BUN_INSTALL="$HOME/.bun"\nexport PATH="$BUN_INSTALL/bin:$PATH"\n' >> "$HOME/.bashrc"
+  rm -rf "$t"
+}
+
+# rustup-init at a fixed version, run only if it matches the checksum recorded here.
+install_rustup() {
+  local v=1.29.4 target sum t
+  case "$(uname -m)" in
+    x86_64) target=x86_64-unknown-linux-gnu; sum=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
+    aarch64) target=aarch64-unknown-linux-gnu; sum=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+    *) echo "  No rustup build for $(uname -m)" >&2; return 1 ;;
+  esac
+  t=$(mktemp -d) || return 1
+  if ! { curl --proto "=https" --tlsv1.2 -fsSL --retry 3 -o "$t/rustup-init" "https://static.rust-lang.org/rustup/archive/$v/$target/rustup-init" &&
+         echo "$sum  $t/rustup-init" | sha256sum -c --status -; }; then
+    echo "  rustup-init failed its checksum: not installed." >&2
+    rm -rf "$t"; return 1
+  fi
+  chmod 700 "$t/rustup-init" && "$t/rustup-init" -y || return 1
+  rm -rf "$t"
+}
+
 # ----------------------------------------------------------------------------- options
 CONFIG_FILE=""
 while [[ $# -gt 0 ]]; do
@@ -556,7 +628,11 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; 
 else
   apt-get remove -y docker.io docker-doc docker-compose podman-docker containerd runc 2>/dev/null || true
   install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg
+  key_tmp=$(mktemp)
+  curl -fsSL -o "$key_tmp" https://download.docker.com/linux/ubuntu/gpg
+  key_matches "$key_tmp" "$DOCKER_KEY_FPR" || die "Docker's signing key isn't the expected one: nothing was installed from it."
+  gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg < "$key_tmp"
+  rm -f "$key_tmp"
   chmod a+r /etc/apt/keyrings/docker.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $CODENAME stable" \
     > /etc/apt/sources.list.d/docker.list
@@ -645,7 +721,24 @@ NODE_MAJOR="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || true)"
 if [[ -n "$NODE_MAJOR" && "$NODE_MAJOR" -ge 20 ]]; then
   ok "Node.js already installed ($(node --version))"
 else
-  curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  # NodeSource's apt repository, set up here instead of running their script as root
+  key_tmp=$(mktemp)
+  curl -fsSL -o "$key_tmp" https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+  key_matches "$key_tmp" "$NODESOURCE_KEY_FPR" || die "NodeSource's signing key isn't the expected one: nothing was installed from it."
+  rm -f /etc/apt/sources.list.d/nodesource.list
+  gpg --dearmor --yes -o /usr/share/keyrings/nodesource.gpg < "$key_tmp"
+  chmod 644 /usr/share/keyrings/nodesource.gpg
+  rm -f "$key_tmp"
+  cat > /etc/apt/sources.list.d/nodesource.sources <<EOF
+Types: deb
+URIs: https://deb.nodesource.com/node_20.x
+Suites: nodistro
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /usr/share/keyrings/nodesource.gpg
+EOF
+  printf 'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600\n' > /etc/apt/preferences.d/nodejs
+  apt-get update -y
   apt-get install -y nodejs
   ok "Node.js installed ($(node --version))"
 fi
@@ -658,8 +751,8 @@ fi
 
 # ----------------------------------------------------------------------------- 5. bun + rust
 info "5/15  Installing Bun and Rust for $NODE_USER"
-as_user 'command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash'
-as_user 'command -v cargo >/dev/null 2>&1 || curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y'
+as_user "$(declare -f install_bun); command -v bun >/dev/null 2>&1 || install_bun 1.4.4"
+as_user "$(declare -f install_rustup); command -v cargo >/dev/null 2>&1 || install_rustup"
 ok "Bun $(as_user 'bun --version') and $(as_user 'cargo --version')"
 
 # ----------------------------------------------------------------------------- 6. clone + deps
@@ -735,13 +828,13 @@ if [[ -n "$OVERWRITE_BACKUP" && "$OVERWRITE_KEEP_IDENTITY" == yes ]]; then
 fi
 
 # Match the Bun version the branch pins, if any
-as_user '
+as_user "$(declare -f install_bun)"'
   cd ~/node
   if [ -f .bun-version ]; then
     want=$(tr -d "[:space:]" < .bun-version); have=$(bun --version)
     if [ "$want" != "$have" ]; then
       echo "  Installing pinned Bun $want (had $have)"
-      curl -fsSL https://bun.sh/install | bash -s "bun-v$want"
+      install_bun "$want" || exit 1
     fi
   fi'
 ok "Bun version: $(as_user 'bun --version')"
@@ -908,6 +1001,51 @@ info() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Bun from its GitHub release, installed only if the release's checksum list carries the
+# signature of Bun's release key (the one in Bun's official Dockerfile).
+install_bun() {
+  local v="$1" key=F3DCC08A8572C0749B3E18888EAB4D40A7B22B59 t zip url
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "  Not a Bun version: $v" >&2; return 1; }
+  case "$(uname -m)" in
+    x86_64) zip=bun-linux-x64; grep -q avx2 /proc/cpuinfo || zip=bun-linux-x64-baseline ;;
+    aarch64) zip=bun-linux-aarch64 ;;
+    *) echo "  No Bun build for $(uname -m)" >&2; return 1 ;;
+  esac
+  t=$(mktemp -d) || return 1
+  url="https://github.com/oven-sh/bun/releases/download/bun-v$v"
+  mkdir -m 700 "$t/gpg"
+  cat > "$t/bun.key" <<'BUNKEY'
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEY9GQFhYJKwYBBAHaRw8BAQdAkppAqaXl0RkROz6NfdvlwYd2UuUVfHLk2NNY
+IzEdnT+0GVJvYm9idW4gPHJvYm9idW5Ab3Zlbi5zaD6IkwQTFgoAOxYhBPPcwIqF
+csB0mz4YiI6rTUCnsitZBQJj0ZAWAhsDBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4H
+AheAAAoJEI6rTUCnsitZ96UBAMvwCLD6Ud1RZkpvvnGUU+idHt2hcNmYU2d0XxDI
+HQ0rAQCA9VFOtjZefQkfhDzgIgnEEdSFXaMiyY+D+LP8awNMCrg4BGPRkBYSCisG
+AQQBl1UBBQEBB0BpfePYSOEx8PihYkNXjlK5YT89CGHjEK5etleaB9i6OwMBCAeI
+eAQYFgoAIBYhBPPcwIqFcsB0mz4YiI6rTUCnsitZBQJj0ZAWAhsMAAoJEI6rTUCn
+sitZvhAA/j4SQxOCLheRG86A2181WAP4qLS1qxSw+fCf28DgiPfbAQCL0kcel+M9
+qbRIlMnwn6TwlQgN9w1qqlSnA9CbKXT9Aw==
+=dGV6
+-----END PGP PUBLIC KEY BLOCK-----
+BUNKEY
+  if ! { curl -fsSL --retry 3 -o "$t/sums.asc" "$url/SHASUMS256.txt.asc" &&
+         curl -fsSL --retry 3 -o "$t/$zip.zip" "$url/$zip.zip" &&
+         gpg --homedir "$t/gpg" --batch -q --import "$t/bun.key" &&
+         gpg --homedir "$t/gpg" --batch --status-fd 3 --output "$t/sums" --decrypt "$t/sums.asc" 3> "$t/status" 2>/dev/null &&
+         grep -q "^\[GNUPG:\] VALIDSIG .* $key\$" "$t/status" &&
+         (cd "$t" && grep " $zip.zip\$" sums | sha256sum -c --status -) &&
+         unzip -q "$t/$zip.zip" -d "$t" &&
+         [[ "$("$t/$zip/bun" --version)" == "$v" ]]; }; then
+    echo "  Bun $v could not be verified: not installed." >&2
+    rm -rf "$t"; return 1
+  fi
+  mkdir -p "$HOME/.bun/bin" && install -m 755 "$t/$zip/bun" "$HOME/.bun/bin/bun" && ln -sf bun "$HOME/.bun/bin/bunx" || return 1
+  grep -q BUN_INSTALL "$HOME/.bashrc" 2>/dev/null ||
+    printf '\n# bun\nexport BUN_INSTALL="$HOME/.bun"\nexport PATH="$BUN_INSTALL/bin:$PATH"\n' >> "$HOME/.bashrc"
+  rm -rf "$t"
+}
 trap 'printf "\033[31m  ✘ Stopped at line %s (%s)\033[0m\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -1053,7 +1191,7 @@ if [[ -f .bun-version ]]; then
   want=$(tr -d '[:space:]' < .bun-version); have=$(bun --version 2>/dev/null || echo none)
   if [[ "$want" != "$have" ]]; then
     echo "  Installing Bun $want (had $have)"
-    curl -fsSL https://bun.sh/install | bash -s "bun-v$want" >/dev/null
+    install_bun "$want" || die "Couldn't install Bun $want."
   fi
 fi
 ok "Bun $(bun --version)"

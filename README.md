@@ -55,7 +55,7 @@ The servers run these tools as root, so nothing is installed unless it matches w
 SHA256:7CmewPo5SCOnUO1kZEHflyyh0K9FGKC+sGB5d3heIE4
 ```
 
-The setup also downloads software from Docker, NodeSource, Bun, rustup and the Demos node repository, which this signature doesn't cover.
+The setup also installs software from others. It accepts Docker's and NodeSource's packages only under their expected signing keys, Bun only from a release signed with Bun's key, and `rustup-init` only if it matches a recorded checksum. This doesn't prove those vendors' releases are safe. The Demos node code, its package dependencies, Yarn and the Rust toolchain aren't checked this way.
 
 ## Publishing a new version (maintainers)
 

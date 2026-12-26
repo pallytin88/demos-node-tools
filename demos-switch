@@ -23,6 +23,51 @@ info() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Bun from its GitHub release, installed only if the release's checksum list carries the
+# signature of Bun's release key (the one in Bun's official Dockerfile).
+install_bun() {
+  local v="$1" key=F3DCC08A8572C0749B3E18888EAB4D40A7B22B59 t zip url
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "  Not a Bun version: $v" >&2; return 1; }
+  case "$(uname -m)" in
+    x86_64) zip=bun-linux-x64; grep -q avx2 /proc/cpuinfo || zip=bun-linux-x64-baseline ;;
+    aarch64) zip=bun-linux-aarch64 ;;
+    *) echo "  No Bun build for $(uname -m)" >&2; return 1 ;;
+  esac
+  t=$(mktemp -d) || return 1
+  url="https://github.com/oven-sh/bun/releases/download/bun-v$v"
+  mkdir -m 700 "$t/gpg"
+  cat > "$t/bun.key" <<'BUNKEY'
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEY9GQFhYJKwYBBAHaRw8BAQdAkppAqaXl0RkROz6NfdvlwYd2UuUVfHLk2NNY
+IzEdnT+0GVJvYm9idW4gPHJvYm9idW5Ab3Zlbi5zaD6IkwQTFgoAOxYhBPPcwIqF
+csB0mz4YiI6rTUCnsitZBQJj0ZAWAhsDBQsJCAcCAiICBhUKCQgLAgQWAgMBAh4H
+AheAAAoJEI6rTUCnsitZ96UBAMvwCLD6Ud1RZkpvvnGUU+idHt2hcNmYU2d0XxDI
+HQ0rAQCA9VFOtjZefQkfhDzgIgnEEdSFXaMiyY+D+LP8awNMCrg4BGPRkBYSCisG
+AQQBl1UBBQEBB0BpfePYSOEx8PihYkNXjlK5YT89CGHjEK5etleaB9i6OwMBCAeI
+eAQYFgoAIBYhBPPcwIqFcsB0mz4YiI6rTUCnsitZBQJj0ZAWAhsMAAoJEI6rTUCn
+sitZvhAA/j4SQxOCLheRG86A2181WAP4qLS1qxSw+fCf28DgiPfbAQCL0kcel+M9
+qbRIlMnwn6TwlQgN9w1qqlSnA9CbKXT9Aw==
+=dGV6
+-----END PGP PUBLIC KEY BLOCK-----
+BUNKEY
+  if ! { curl -fsSL --retry 3 -o "$t/sums.asc" "$url/SHASUMS256.txt.asc" &&
+         curl -fsSL --retry 3 -o "$t/$zip.zip" "$url/$zip.zip" &&
+         gpg --homedir "$t/gpg" --batch -q --import "$t/bun.key" &&
+         gpg --homedir "$t/gpg" --batch --status-fd 3 --output "$t/sums" --decrypt "$t/sums.asc" 3> "$t/status" 2>/dev/null &&
+         grep -q "^\[GNUPG:\] VALIDSIG .* $key\$" "$t/status" &&
+         (cd "$t" && grep " $zip.zip\$" sums | sha256sum -c --status -) &&
+         unzip -q "$t/$zip.zip" -d "$t" &&
+         [[ "$("$t/$zip/bun" --version)" == "$v" ]]; }; then
+    echo "  Bun $v could not be verified: not installed." >&2
+    rm -rf "$t"; return 1
+  fi
+  mkdir -p "$HOME/.bun/bin" && install -m 755 "$t/$zip/bun" "$HOME/.bun/bin/bun" && ln -sf bun "$HOME/.bun/bin/bunx" || return 1
+  grep -q BUN_INSTALL "$HOME/.bashrc" 2>/dev/null ||
+    printf '\n# bun\nexport BUN_INSTALL="$HOME/.bun"\nexport PATH="$BUN_INSTALL/bin:$PATH"\n' >> "$HOME/.bashrc"
+  rm -rf "$t"
+}
 trap 'printf "\033[31m  ✘ Stopped at line %s (%s)\033[0m\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
 usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
@@ -168,7 +213,7 @@ if [[ -f .bun-version ]]; then
   want=$(tr -d '[:space:]' < .bun-version); have=$(bun --version 2>/dev/null || echo none)
   if [[ "$want" != "$have" ]]; then
     echo "  Installing Bun $want (had $have)"
-    curl -fsSL https://bun.sh/install | bash -s "bun-v$want" >/dev/null
+    install_bun "$want" || die "Couldn't install Bun $want."
   fi
 fi
 ok "Bun $(bun --version)"
