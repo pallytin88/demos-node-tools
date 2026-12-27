@@ -374,7 +374,7 @@ EOF
     printf '\033[0m\n'
     if ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
       skip_ "SSH lockdown (this sshd_config doesn't read /etc/ssh/sshd_config.d; change it by hand)"
-    elif yes_no "Lock SSH down to keys only? [Y/n]:" y; then
+    elif yes_no "Lock SSH down to keys only? [y/N]:" n; then
       # 01- so it comes before cloud-init's 50-cloud-init.conf: sshd keeps the first value it reads
       local f=/etc/ssh/sshd_config.d/01-demos-hardening.conf
       [[ -f "$f" ]] && cp "$f" "$f.bak.$(date +%s)"
