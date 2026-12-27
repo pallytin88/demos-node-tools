@@ -205,7 +205,7 @@ EOF
     "command -v tmux >/dev/null || { echo 'Installing tmux...'; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; \
      tmux new-session -A -s $SESSION '$RUN; echo; echo Setup finished. Type exit to close this window.; exec bash'"
   echo
-  ok "Back on your computer. Next: log in as your node user and fill in ~/node/.env and the peer list (guide steps 5-8)."
+  ok "Back on your computer. Next: log in as your node user and start the node: byobu, then ~/start-node.sh (settings later: option 4)."
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
@@ -298,7 +298,7 @@ reconnect() {
 }
 
 # ------------------------------------------------------------- 4 and 6. Telegram alerts, security
-run_addon() {  # run_addon telegram|harden
+run_addon() {  # run_addon configure|telegram|harden|mainnet
   [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
   ask_server
   ensure_key
@@ -436,28 +436,40 @@ echo "  Demos node installer"
 if [[ -z "$LOCAL" ]]; then echo "  Everything comes from github.com/$TOOLS_REPO"; else echo "  (local mode: uses demos-node-setup.sh from this folder)"; fi
 check_self
 fleet_auto_update
+MAINNET_OPEN=no
+[[ -z "$LOCAL" ]] && MAINNET_OPEN=$(curl -fsSL --max-time 10 "$RAW/mainnet-status" 2>/dev/null | sed -n 's/^MAINNET_OPEN=//p' | tr -d '[:space:]' || true)
 while :; do
   echo
   echo "  What would you like to do?"
   echo "    1) Set up a node (a new VPS, or run the setup again on one)"
   echo "    2) Check for updates (your whole fleet, or one node)"
   echo "    3) Reconnect to a setup that's running"
-  echo "    4) Add Telegram alerts"
-  echo "    5) Add a VPS to my fleet"
-  echo "    6) Augment node security (any Demos node VPS, even one not set up with this tool)"
-  printf '\033[90m    7) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+  echo "    4) Fill in node settings (API keys and peer list, one by one)"
+  echo "    5) Add Telegram alerts"
+  echo "    6) Add a VPS to my fleet"
+  echo "    7) Augment node security (any Demos node VPS, even one not set up with this tool)"
+  if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
+    echo "    8) Move to Beta Mainnet"
+  else
+    printf '\033[90m    8) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+  fi
   echo "    q) Quit"
-  read -rp "  Choose 1-6 or q: " CHOICE
+  read -rp "  Choose 1-8 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
     3) reconnect ;;
-    4) run_addon telegram ;;
-    5) add_to_fleet ;;
-    6) run_addon harden ;;
-    7) warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce"
-       echo "    when it is, and this option will then move your node over." ;;
+    4) run_addon configure ;;
+    5) run_addon telegram ;;
+    6) add_to_fleet ;;
+    7) run_addon harden ;;
+    8) if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
+         warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
+         yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon mainnet
+       else
+         run_addon mainnet
+       fi ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 6, or q." ;;
+    *) warn "Type a number from 1 to 8, or q." ;;
   esac
 done

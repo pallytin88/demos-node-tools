@@ -1,6 +1,10 @@
 #!/bin/bash
 # demos-addons: optional extras for a Demos node VPS. Run with sudo.
 #
+#   sudo demos-addons configure  Node settings, step by step: asks for each .env value (Enter keeps
+#                                the current one) and the peer list, instead of editing files by hand
+#   sudo demos-addons mainnet    Move the node to beta mainnet: asks for your values, then runs
+#                                demos-mainnet (only once the Demos team opens beta mainnet)
 #   sudo demos-addons telegram   Telegram alerts: installs the health monitor if it's missing,
 #                                checks your bot token, finds your chat and sends a test message
 #   sudo demos-addons harden     Security upgrades for any Ubuntu VPS running a Demos node,
@@ -8,7 +12,7 @@
 #                                is explained and asked first; anything that could lock you out
 #                                is tested from a second window and undone if the test fails.
 #
-# The Demos Network Node Launcher runs this for you (menu options 4 and 6).
+# The Demos Network Node Launcher runs this for you from its menu.
 set -Eeuo pipefail
 
 # Filled in by publish.sh
@@ -56,6 +60,12 @@ fetch_verified() {  # fetch_verified NAME DEST MODE
 # The user that runs the node
 pick_node_user() {
   local def="" d
+  if [[ -n "${ARG_USER:-}" ]]; then
+    NODE_USER="$ARG_USER"
+    id "$NODE_USER" >/dev/null 2>&1 || die "There's no user called '$NODE_USER' on this server."
+    USER_HOME="$(getent passwd "$NODE_USER" | cut -d: -f6)"; NODE_DIR="$USER_HOME/node"
+    return 0
+  fi
   if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != root ]]; then def="$SUDO_USER"; fi
   for d in /home/*/node; do [[ -d "$d" ]] && { def="${def:-$(stat -c %U "$d")}"; break; }; done
   NODE_USER="$(ask "Which user runs the node? [${def:-none found}]:" "$def")"
@@ -183,13 +193,13 @@ harden() {
 
   # What's here: SSH ports, your IP, node ports, users with keys
   local ssh_ports client node_ports="" login_user
-  ssh_ports=$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -nu | xargs)
+  ssh_ports=$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -nu | xargs || true)
   ssh_ports="${ssh_ports:-22}"
-  client=$(who -m 2>/dev/null | sed -n 's/.*(\([0-9a-fA-F:.]*\)).*/\1/p' | head -n1)
+  client=$(who -m 2>/dev/null | sed -n 's/.*(\([0-9a-fA-F:.]*\)).*/\1/p' | head -n1 || true)
   login_user="${SUDO_USER:-root}"
-  PUBLIC_IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}')
+  PUBLIC_IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
   PUBLIC_IP="${PUBLIC_IP:-this-server-ip}"
-  local listening; listening=$(ss -Hltn 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -nu | xargs)
+  local listening; listening=$(ss -Hltn 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -nu | xargs || true)
   for set in "53550 53551 9095" "54550 54551 10095"; do
     for p in $set; do
       if [[ " $listening " == *" ${set%% *} "* ]] || grep -qs "EXPOSED_URL=.*:${set%% *}" /home/*/node/.env; then
@@ -248,7 +258,7 @@ EOF
   if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
     local exposed
     exposed=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | tr ',' '\n' | \
-      sed -n 's/.*\(0\.0\.0\.0\|\[::\]\):\([0-9]*\)->.*/\2/p' | sort -nu | xargs)
+      sed -n 's/.*\(0\.0\.0\.0\|\[::\]\):\([0-9]*\)->.*/\2/p' | sort -nu | xargs || true)
     local extra=""
     for p in $exposed; do [[ " $node_ports " == *" $p "* ]] || extra="$extra $p"; done
     extra=$(echo "$extra" | xargs)
@@ -266,7 +276,7 @@ EOF
     elif yes_no "Install demos-guard? [Y/n]:" y; then
       command -v nft >/dev/null || apt_install nftables
       fetch_verified demos-guard /usr/local/sbin/demos-guard 755
-      local iface; iface="$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+      local iface; iface="$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="dev") {print $(i+1); exit}}' || true)"
       if [[ -z "$iface" ]]; then
         skip_ "demos-guard (couldn't find the public network interface)"
       else
@@ -460,7 +470,227 @@ EOF
   return 0
 }
 
+# ============================================================================ configure
+env_get() { sed -n "s/^$2=//p" "$1" | tail -n1; }
+env_set() {  # env_set FILE KEY VALUE (values may hold any characters)
+  K="$2" V="$3" python3 - "$1" <<'PY'
+import os, sys
+path, k, v = sys.argv[1], os.environ["K"], os.environ["V"]
+lines = open(path).read().splitlines()
+out, done = [], False
+for line in lines:
+    if line.split("=", 1)[0] == k and not line.lstrip().startswith("#"):
+        if not done:
+            out.append(f"{k}={v}"); done = True
+        continue
+    out.append(line)
+if not done:
+    out.append(f"{k}={v}")
+open(path, "w").write("\n".join(out) + "\n")
+PY
+}
+mask() { local v="$1"; if [[ ${#v} -le 8 ]]; then printf '%s' "${v:+set}"; else printf '%s…%s' "${v:0:4}" "${v: -3}"; fi; }
+
+# prompt_value FILE KEY "explanation" secret|plain : Enter keeps the current value, - clears it
+prompt_value() {
+  local file="$1" key="$2" help="$3" kind="$4" cur shown new
+  cur="$(env_get "$file" "$key")"
+  if [[ "$kind" == secret ]]; then shown="$(mask "$cur")"; else shown="$cur"; fi
+  echo
+  echo "  $key: $help"
+  if [[ "$kind" == secret ]]; then
+    read -r -s -p "  Value [${shown:-empty}] (Enter keeps it, - clears it; it won't show): " new </dev/tty || true; echo
+  else
+    read -r -p "  Value [${shown:-empty}] (Enter keeps it, - clears it): " new </dev/tty || true
+  fi
+  new="${new//$'\r'/}"
+  if [[ "$new" == "-" ]]; then env_set "$file" "$key" ""; ok "$key cleared"
+  elif [[ -n "$new" ]]; then env_set "$file" "$key" "$new"; ok "$key saved"
+  fi
+  return 0
+}
+
+read_peerlist() {  # read_peerlist DEST: paste JSON, end with a line saying END; checked before saving
+  local text="" line
+  echo "  Paste the peer list from the Demos team, then type END on its own line and press Enter."
+  while IFS= read -r line </dev/tty; do
+    line="${line//$'\r'/}"
+    [[ "$line" == END ]] && break
+    text+="$line"$'\n'
+  done
+  if ! printf '%s' "$text" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d, dict) and d' 2>/dev/null; then
+    warn "That isn't a valid peer list (it should look like {\"0x...\": \"http://...:53550\"}). Nothing was changed."
+    return 1
+  fi
+  [[ -f "$1" ]] && cp -p "$1" "$1.bak.$(date +%s)"
+  printf '%s' "$text" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), indent=2))' > "$1"
+  chown "$NODE_USER:$NODE_USER" "$1"; chmod 644 "$1"
+  ok "Peer list saved ($(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$1") peer(s))"
+}
+
+node_running() {  # prints the PIDs of node processes for NODE_USER (working folder inside ~/node)
+  local p c
+  for p in $(pgrep -u "$NODE_USER" 2>/dev/null); do
+    c="$(readlink "/proc/$p/cwd" 2>/dev/null || true)"
+    [[ "$c" == "$NODE_DIR" || "$c" == "$NODE_DIR"/* ]] && echo "$p"
+  done
+  return 0
+}
+
+configure() {
+  say "Node settings"
+  pick_node_user
+  [[ -d "$NODE_DIR" ]] || die "There's no node folder at $NODE_DIR. Set the node up first."
+  command -v python3 >/dev/null || apt_install python3
+  if [[ -f "$USER_HOME/start-mainnet.sh" ]]; then
+    warn "This node runs beta mainnet: its settings come from ~/demos-seed/mainnet.conf."
+    echo "  Change them there (or use 'Move to Beta Mainnet' again), then run demos-mainnet."
+    return 0
+  fi
+  local env="$NODE_DIR/.env" example="" e added="" k ip
+  # env.example is the core settings file on testnet; .env.example is the only one on mainbeta
+  for e in env.example .env.example; do [[ -f "$NODE_DIR/$e" ]] && { example="$NODE_DIR/$e"; break; }; done
+  if [[ ! -f "$env" ]]; then
+    if [[ -n "$example" ]]; then cp "$example" "$env"; else touch "$env"; fi
+    ok "Created .env from $(basename "${example:-an empty file}")"
+  else
+    cp -p "$env" "$env.bak.$(date +%Y%m%d-%H%M%S)"
+    ok "Backed up the current .env"
+  fi
+  # Core settings the node expects but this .env doesn't have yet (example defaults)
+  if [[ -n "$example" ]]; then
+    while IFS= read -r k; do
+      [[ -n "$k" ]] || continue
+      grep -q "^$k=" "$env" || { env_set "$env" "$k" "$(env_get "$example" "$k")"; added="$added $k"; }
+    done < <(grep -oE '^[A-Z0-9_]+' "$example" | sort -u)
+    [[ -n "$added" ]] && ok "Added settings that were missing, with their default values:$added"
+  fi
+  # EXPOSED_URL: the address other nodes use for this one
+  ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
+  if [[ -z "$(env_get "$env" EXPOSED_URL)" || "$(env_get "$env" EXPOSED_URL)" =~ (127\.0\.0\.1|localhost) ]] && [[ -n "$ip" ]]; then
+    env_set "$env" EXPOSED_URL "http://$ip:53550"; ok "EXPOSED_URL set to http://$ip:53550"
+  fi
+  echo
+  echo "  For each setting, type the value and press Enter. Enter alone keeps what's there."
+  grep -q '^HELIUS_API_KEY=' "$env" && prompt_value "$env" HELIUS_API_KEY "Solana RPC key, recommended. Free at helius.dev (sign up, copy the API key)." secret
+  grep -q '^GITHUB_TOKEN=' "$env" && prompt_value "$env" GITHUB_TOKEN "GitHub token, optional (github.com/settings/tokens; no permissions needed)." secret
+  grep -q '^ETHERSCAN_API_KEY=' "$env" && prompt_value "$env" ETHERSCAN_API_KEY "Etherscan API key, optional (etherscan.io/myapikey)." secret
+  grep -q '^RAPID_API_KEY=' "$env" && prompt_value "$env" RAPID_API_KEY "RapidAPI key, only if the Demos team gave you one." secret
+  grep -q '^RAPID_API_HOST=' "$env" && prompt_value "$env" RAPID_API_HOST "RapidAPI host, only if the Demos team gave you one." plain
+  grep -q '^SUDO_PUBKEY=' "$env" && prompt_value "$env" SUDO_PUBKEY "Admin public key, only if the Demos team gave you one." plain
+  grep -q '^WHITELISTED_IPS=' "$env" && prompt_value "$env" WHITELISTED_IPS "IP addresses that skip rate limits, comma-separated (from the Demos team, optional)." plain
+  chown "$NODE_USER:$NODE_USER" "$env"; chmod 600 "$env"
+  done_ "Settings saved in $env"
+
+  say "Peer list"
+  local pl="$NODE_DIR/demos_peerlist.json" n
+  n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$pl" 2>/dev/null || echo 0)
+  if [[ "$n" -gt 0 ]]; then
+    echo "  The current peer list has $n peer(s)."
+    if yes_no "Replace it with a new one from the Demos team? [y/N]:" n; then read_peerlist "$pl" || true; fi
+  else
+    echo "  The node needs the peer list from the Demos team to find the other nodes."
+    read_peerlist "$pl" || warn "No peer list saved. Run this again when you have it."
+  fi
+
+  echo
+  if [[ -n "$(node_running)" ]]; then
+    echo "  The node is running: restart it to use the new settings (Ctrl+C in byobu, then ~/start-node.sh)."
+  else
+    echo "  Start the node as $NODE_USER:  byobu, then ~/start-node.sh"
+  fi
+  return 0
+}
+
+# ============================================================================ mainnet
+mainnet() {
+  say "Move to Beta Mainnet"
+  pick_node_user
+  [[ -d "$NODE_DIR/.git" ]] || die "There's no node at $NODE_DIR. Set the node up first."
+  command -v python3 >/dev/null || apt_install python3
+  local ip; ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
+  # Latest signed demos-mainnet (this also loads the signed file list), then the open/closed status
+  fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
+  local open=no
+  if grep -q ' mainnet-status$' "$TMP/SHA256SUMS"; then
+    fetch_verified mainnet-status "$TMP/mainnet-status.txt" 644
+    open="$(sed -n 's/^MAINNET_OPEN=//p' "$TMP/mainnet-status.txt" | tr -d '[:space:]')"
+  fi
+  if [[ "$open" != yes ]]; then
+    warn "Beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
+    echo "  Only continue if the Demos team has told you that your node can join now."
+    [[ "$(ask "Type JOIN to continue (anything else cancels):" "")" == JOIN ]] || { echo "  Cancelled. Nothing was changed."; return 0; }
+  fi
+
+  local seed="$USER_HOME/demos-seed" conf old_helius="" old_rpcs="" old_ips="" old_id=""
+  conf="$seed/mainnet.conf"
+  mkdir -p "$seed"
+  if [[ -f "$conf" ]]; then  # keep your own values from an earlier attempt as defaults
+    old_helius="$(env_get "$conf" HELIUS_API_KEY)"; old_rpcs="$(env_get "$conf" VALIDATOR_SOLANA_RPCS)"
+    old_ips="$(env_get "$conf" WHITELISTED_IPS)"; old_id="$(env_get "$conf" IDENTITY_FILE)"
+    cp -p "$conf" "$conf.bak.$(date +%s)"
+  fi
+  fetch_verified mainnet.conf "$conf" 600
+  fetch_verified mainnet_peerlist.json "$seed/mainnet_peerlist.json" 644
+  [[ -n "$old_helius" ]] && env_set "$conf" HELIUS_API_KEY "$old_helius"
+  [[ -n "$old_rpcs" ]] && env_set "$conf" VALIDATOR_SOLANA_RPCS "$old_rpcs"
+  [[ -n "$old_ips" ]] && env_set "$conf" WHITELISTED_IPS "$old_ips"
+  [[ -n "$old_id" ]] && env_set "$conf" IDENTITY_FILE "$old_id"
+  # The testnet Helius key works for mainnet too: offer it as the default
+  [[ -z "$(env_get "$conf" HELIUS_API_KEY)" && -n "$(env_get "$NODE_DIR/.env" HELIUS_API_KEY 2>/dev/null)" ]] \
+    && env_set "$conf" HELIUS_API_KEY "$(env_get "$NODE_DIR/.env" HELIUS_API_KEY)"
+  ok "Latest beta mainnet settings from the Demos team are in $seed"
+
+  echo
+  echo "  Your own values (Enter keeps what's shown):"
+  prompt_value "$conf" HELIUS_API_KEY "Solana RPC key, recommended. Free at helius.dev." secret
+  prompt_value "$conf" VALIDATOR_SOLANA_RPCS "Extra Solana RPC addresses, comma-separated (optional)." plain
+  prompt_value "$conf" WHITELISTED_IPS "IP addresses that skip rate limits, comma-separated (optional)." plain
+  echo
+  if yes_no "Keep this node's current identity (its address stays the same)? [Y/n]:" y; then
+    env_set "$conf" IDENTITY_FILE ""
+  else
+    prompt_value "$conf" IDENTITY_FILE "Path to the identity file the Demos team gave you, on this server." plain
+  fi
+  [[ -n "$(env_get "$conf" HELIUS_API_KEY)" ]] || warn "No Helius key: the node may miss Solana data. You can add it later in $conf."
+  chown -R "$NODE_USER:$NODE_USER" "$seed"; chmod 600 "$conf"
+
+  # The node must be stopped for the move
+  local pids; pids="$(node_running)"
+  if [[ -n "$pids" ]]; then
+    warn "The testnet node is running. It has to stop for the move."
+    yes_no "Stop it now? [Y/n]:" y || { echo "  Cancelled. Your values are saved in $conf."; return 0; }
+    # shellcheck disable=SC2086
+    kill -INT $pids 2>/dev/null || true
+    for _ in $(seq 1 30); do [[ -n "$(node_running)" ]] || break; sleep 1; done
+    pids="$(node_running)"
+    # shellcheck disable=SC2086
+    [[ -z "$pids" ]] || { kill -TERM $pids 2>/dev/null || true; sleep 3; }
+    ok "Testnet node stopped"
+  fi
+
+  say "Checking that the node is ready"
+  if ! runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet --check '$conf'"; then
+    warn "The check found a problem (see above)."
+    yes_no "Continue anyway? [y/N]:" n || { echo "  Stopped here. Start testnet again with ~/start-node.sh"; return 0; }
+  fi
+  say "Moving to beta mainnet"
+  echo "  It may ask for $NODE_USER's sudo password (for the firewall and Docker settings)."
+  runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet '$conf'" || die "The move didn't finish (see above). To go back: demos-switch rollback, then ~/start-node.sh"
+  done_ "Node moved to beta mainnet"
+  echo
+  echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
+  echo "  The first start builds the Docker image, which takes several minutes."
+  echo "  Check it from your computer:  curl http://${ip:-this-server}:54550/info"
+  echo "  In your fleet, set  node_port = 54550  for this node. To go back: demos-switch rollback"
+  return 0
+}
+
+ARG_USER=""
+[[ "${2:-}" == "--user" ]] && ARG_USER="${3:-}"
 case "${1:-}" in
+  configure) configure ;;
+  mainnet) mainnet ;;
   telegram) telegram ;;
   harden) harden ;;
   *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;

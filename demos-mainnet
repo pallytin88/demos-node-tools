@@ -198,6 +198,24 @@ set_env() {
   fi
 }
 unset_env() { grep -vE "^$1=" .env > .env.tmp || true; mv .env.tmp .env; }
+# A real .env built from this release's own template, so no testnet-only values stay behind.
+# The testnet .env is in the backup (demos-switch rollback restores it); your own keys move over.
+if [[ -f .env.example ]]; then
+  CARRY=()
+  for k in HELIUS_API_KEY GITHUB_TOKEN ETHERSCAN_API_KEY WHITELISTED_IPS WHITELISTED_KEYS \
+           VALIDATOR_SOLANA_RPCS TWITTER_USERNAME TWITTER_PASSWORD TWITTER_EMAIL DISCORD_API_URL \
+           DISCORD_BOT_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET HUMAN_PASSPORT_API_KEY HUMAN_PASSPORT_SCORER_ID; do
+    v="$( [[ -f .env ]] && sed -n "s/^$k=//p" .env | tail -n1 || true)"
+    [[ -n "$v" ]] && CARRY+=("$k=$v")
+  done
+  cp .env.example .env
+  [[ -n "$(tail -c1 .env)" ]] && echo >> .env
+  for kv in "${CARRY[@]}"; do set_env "${kv%%=*}" "${kv#*=}"; done
+  kept=""; for kv in "${CARRY[@]}"; do kept="$kept ${kv%%=*}"; done
+  ok "New .env from this release's .env.example${kept:+ (your keys kept:$kept)}"
+else
+  warn "This release has no .env.example: updating the existing .env instead"
+fi
 while IFS= read -r line; do   # the release's must-match chain parameters (PROD=true and friends)
   [[ "$line" =~ ^([A-Z0-9_]+)=(.*)$ ]] && set_env "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 done < docs/mainnet/parameters.env

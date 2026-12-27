@@ -69,7 +69,7 @@ EXAMPLE_CONF = """\
 node_user = user
 # SSH port each VPS will use after setup (22 unless you change it)
 ssh_port = 22
-# Pin every node to the same version: a branch name OR a commit ID (leave empty for the default branch)
+# Pin every node to the same version: a branch name OR a commit ID (empty = testnet, until beta mainnet opens)
 branch =
 commit =
 # Peer ports 53551 (OmniProtocol) and 9095 (gossip): needed since beta mainnet; no only if they are off

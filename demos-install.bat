@@ -35,6 +35,9 @@ echo   Demos node installer
 if defined LOCAL echo   ^(local mode: uses demos-node-setup.sh from this folder^)
 if not defined LOCAL echo   Everything comes from github.com/%TOOLS_REPO%
 call :checkself
+set "MAINNET_OPEN=no"
+if defined LOCAL goto :menu
+curl -fsSL --max-time 10 -o "%TEMP%\demos-mainnet-status.txt" %RAW%/mainnet-status >nul 2>nul && findstr /b /c:"MAINNET_OPEN=yes" "%TEMP%\demos-mainnet-status.txt" >nul && set "MAINNET_OPEN=yes"
 
 :menu
 echo.
@@ -42,23 +45,26 @@ echo   What would you like to do?
 echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
 echo     2^) Check for updates ^(your whole fleet, or one node^)
 echo     3^) Reconnect to a setup that's running
-echo     4^) Add Telegram alerts
-echo     5^) Add a VPS to my fleet
-echo     6^) Augment node security ^(any Demos node VPS, even one not set up with this tool^)
-if defined ESC echo %ESC%[90m    7^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
-if not defined ESC echo     7^) Move to Beta Mainnet   Coming Soon!
+echo     4^) Fill in node settings ^(API keys and peer list, one by one^)
+echo     5^) Add Telegram alerts
+echo     6^) Add a VPS to my fleet
+echo     7^) Augment node security ^(any Demos node VPS, even one not set up with this tool^)
+if "%MAINNET_OPEN%"=="yes" echo     8^) Move to Beta Mainnet
+if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    8^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
+if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Move to Beta Mainnet   Coming Soon!
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-6 or q: "
+set /p "CHOICE=  Choose 1-8 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
-if "%CHOICE%"=="4" goto :telegram
-if "%CHOICE%"=="5" goto :addfleet
-if "%CHOICE%"=="6" goto :harden
-if "%CHOICE%"=="7" goto :mainnet
+if "%CHOICE%"=="4" goto :configure
+if "%CHOICE%"=="5" goto :telegram
+if "%CHOICE%"=="6" goto :addfleet
+if "%CHOICE%"=="7" goto :harden
+if "%CHOICE%"=="8" goto :mainnet
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 6, or q.
+echo   Type a number from 1 to 8, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -153,7 +159,7 @@ echo   drops, it keeps running: run the installer again and choose 'Reconnect'.
 pause
 ssh -t %OPTS% %LOGIN%@%IP% "command -v tmux >/dev/null || { echo Installing tmux...; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; tmux new-session -A -s demos-setup '%RUN%; echo; echo Setup finished. Type exit to close this window.; exec bash'"
 echo.
-echo   Back on your computer. Next: log in as your node user and fill in ~/node/.env and the peer list (guide steps 5-8).
+echo   Back on your computer. Next: log in as your node user and start the node: byobu, then ~/start-node.sh ^(settings later: option 4^).
 goto :end
 
 rem ============================================================== 2. check a node for updates
@@ -230,6 +236,9 @@ ssh -t %OPTS% %LOGIN%@%IP% "tmux has-session -t demos-setup 2>/dev/null && exec 
 goto :menu
 
 rem ===================================================== 4 and 6. Telegram alerts, security
+:configure
+set "ADDON=configure"
+goto :addon
 :telegram
 set "ADDON=telegram"
 goto :addon
@@ -324,8 +333,12 @@ goto :menu
 
 rem ========================================================================= 7. beta mainnet
 :mainnet
-echo   Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce
-echo   when it is, and this option will then move your node over.
+set "ADDON=mainnet"
+if "%MAINNET_OPEN%"=="yes" goto :addon
+echo   Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is.
+set "ANS=n"
+set /p "ANS=  Has the Demos team told you that your node can join now? [y/N]: "
+if /i "%ANS:~0,1%"=="y" goto :addon
 goto :menu
 
 rem ========================================================================= subroutines
