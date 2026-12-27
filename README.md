@@ -28,6 +28,8 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | macOS 11 or newer | [Demos-Network-Node-Launcher-macOS.zip](https://github.com/pallytin88/demos-node-tools/raw/main/apps/Demos-Network-Node-Launcher-macOS.zip): unzip it and drag the app to Applications | macOS says it can't check the app: click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the app's name, then confirm |
 | Linux | In a terminal, once: `curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/apps/install-linux-launcher.sh \| bash` | It appears in your app menu as Demos Network Node Launcher (or run `demos-node-launcher`) |
 
+The apps also update themselves: when a newer launcher is published, they check it against the signed list, replace themselves and carry on. They never go back to an older release, and keep the current copy if anything fails. The Mac app runs the newer version without changing the app itself (its icon stays as installed).
+
 The warnings appear because the apps aren't signed with a paid Apple or Microsoft certificate; you only see them the first time. The apps need OpenSSH, which Windows 10/11, macOS and most Linux systems already have.
 
 ### Opening beta mainnet (maintainers)

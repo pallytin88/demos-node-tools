@@ -28,6 +28,18 @@ var (
 	signer = "@SIGNER@"
 )
 
+// Fixed addresses; only a test build changes them (go build -ldflags "-X main.apiBase=...")
+var (
+	apiBase = "https://api.github.com/repos/"
+	rawBase = "https://raw.githubusercontent.com/"
+)
+
+const (
+	exeInRepo    = "apps/Demos-Network-Node-Launcher-Windows.exe"
+	updatedMark  = "DEMOS_LAUNCHER_UPDATED"
+	selfTestFlag = "--self-test"
+)
+
 var client = &http.Client{Timeout: 60 * time.Second}
 
 func wait() {
@@ -68,17 +80,101 @@ func get(url string, accept string) ([]byte, error) {
 	return nil, last
 }
 
+func sumFor(sums, name string) string {
+	for _, line := range strings.Split(sums, "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[1] == name {
+			return f[0]
+		}
+	}
+	return ""
+}
+
+func hashOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// selfUpdate replaces this program when the verified list has a newer one, then runs the new copy in
+// this window. It never goes back to an older release, and if anything fails this copy carries on.
+func selfUpdate(sums, base string) {
+	if os.Getenv(updatedMark) != "" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	m := regexp.MustCompile(`(?m)^# serial ([0-9]+)`).FindStringSubmatch(sums)
+	home, err := os.UserHomeDir()
+	if m == nil || err != nil {
+		return
+	}
+	serial, _ := strconv.ParseInt(m[1], 10, 64)
+	state := filepath.Join(home, ".demos-launcher-serial")
+	if b, err := os.ReadFile(state); err == nil {
+		if last, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); serial < last {
+			return
+		}
+	}
+	os.WriteFile(state, []byte(m[1]+"\n"), 0o600)
+	want := sumFor(sums, exeInRepo)
+	cur, err := os.ReadFile(exe)
+	if want == "" || err != nil || hashOf(cur) == want {
+		return
+	}
+	b, err := get(base+exeInRepo, "")
+	if err != nil || hashOf(b) != want {
+		return
+	}
+	next, old := exe+".new.exe", exe+".old"
+	if os.WriteFile(next, b, 0o755) != nil {
+		return
+	}
+	defer os.Remove(next)
+	if out, err := exec.Command(next, selfTestFlag).Output(); err != nil || strings.TrimSpace(string(out)) != "OK" {
+		return
+	}
+	os.Remove(old)
+	if os.Rename(exe, old) != nil { // Windows allows renaming a running program, not overwriting it
+		return
+	}
+	if os.Rename(next, exe) != nil {
+		os.Rename(old, exe)
+		return
+	}
+	fmt.Println("  Updating the launcher...")
+	run := exec.Command(exe)
+	run.Stdin, run.Stdout, run.Stderr = os.Stdin, os.Stdout, os.Stderr
+	run.Env = append(os.Environ(), updatedMark+"=1")
+	if err := run.Start(); err != nil {
+		os.Rename(exe, next)
+		os.Rename(old, exe)
+		return
+	}
+	if err := run.Wait(); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == selfTestFlag {
+		fmt.Println("OK")
+		return
+	}
+	if exe, err := os.Executable(); err == nil && os.Getenv(updatedMark) == "" {
+		os.Remove(exe + ".old") // left by the last update
+	}
 	fmt.Printf("\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer ...\n")
 
 	// Pin one commit so all three files come from the same version
 	ref := branch
-	if b, err := get("https://api.github.com/repos/"+repo+"/commits/"+branch, "application/vnd.github.sha"); err == nil {
+	if b, err := get(apiBase+repo+"/commits/"+branch, "application/vnd.github.sha"); err == nil {
 		if s := strings.TrimSpace(string(b)); regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(s) {
 			ref = s
 		}
 	}
-	base := "https://raw.githubusercontent.com/" + repo + "/" + ref + "/"
+	base := rawBase + repo + "/" + ref + "/"
 
 	dir, err := os.MkdirTemp("", "demos-installer-")
 	if err != nil {
@@ -111,6 +207,8 @@ func main() {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		fail("SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run.\n    (%s)", strings.TrimSpace(string(out)))
 	}
+
+	selfUpdate(string(files["SHA256SUMS"]), base)
 
 	// Checksum of the installer itself
 	want := ""

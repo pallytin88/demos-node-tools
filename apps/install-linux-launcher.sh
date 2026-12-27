@@ -38,8 +38,38 @@ done
 printf 'demos-tools %s\n' "$SIGNER" > "$T/allowed_signers"
 ssh-keygen -Y verify -f "$T/allowed_signers" -I demos-tools -n demos-tools -s "$T/SHA256SUMS.sig" < "$T/SHA256SUMS" >/dev/null 2>&1 \
   || fail "SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run."
+sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -c1-64; else shasum -a 256 "$1" | cut -c1-64; fi; }
+
+# Replace this launcher when the signed list has a newer one. Only a copy whose checksum is in the
+# verified list is ever run, never one from an older release; if anything fails, this copy carries on.
+self_update() {
+  [[ -z "${DEMOS_LAUNCHER_UPDATED:-}" ]] || return 0
+  local self="${BASH_SOURCE[0]}" state="$HOME/.demos-launcher-serial" serial last want new
+  serial=$(sed -n 's/^# serial \([0-9][0-9]*\).*/\1/p' "$T/SHA256SUMS" | head -n1)
+  last=$(cat "$state" 2>/dev/null || true)
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  [[ -n "$serial" ]] && (( serial >= last )) || return 0
+  echo "$serial" > "$state" 2>/dev/null || true
+  want=$(awk '$2=="apps/demos-node-launcher"{print $1; exit}' "$T/SHA256SUMS")
+  [[ -n "$want" && -f "$self" && "$want" != "$(sha "$self")" ]] || return 0
+  curl -fsSL --retry 3 --max-time 60 -o "$T/launcher" "$U/apps/demos-node-launcher" || return 0
+  [[ "$(sha "$T/launcher")" == "$want" ]] && bash -n "$T/launcher" || return 0
+  echo "  Updating the launcher..."
+  new=""
+  # Installed copy (Linux): swap it in one step. Elsewhere (the Mac app): run the new one from a temp file.
+  if [[ "$self" == "$HOME/.local/bin/demos-node-launcher" ]] && cp "$T/launcher" "$self.new" 2>/dev/null &&
+     chmod 755 "$self.new" && mv -f "$self.new" "$self"; then
+    new="$self"
+  else
+    new=$(mktemp "${TMPDIR:-/tmp}/demos-launcher.XXXXXX") && cp "$T/launcher" "$new" || return 0
+  fi
+  rm -rf "$T"; trap - EXIT
+  DEMOS_LAUNCHER_UPDATED=1 exec bash "$new"
+}
+self_update
+
 want=$(awk '$2=="demos-install.sh"{print $1; exit}' "$T/SHA256SUMS")
-if command -v sha256sum >/dev/null; then have=$(sha256sum "$T/demos-install.sh" | cut -c1-64); else have=$(shasum -a 256 "$T/demos-install.sh" | cut -c1-64); fi
+have=$(sha "$T/demos-install.sh")
 [[ -n "$want" && "$want" == "$have" ]] || fail "CHECKSUM FAILED for demos-install.sh. Nothing was run."
 printf '  \033[32m✔\033[0m Signature checked (version %s)\n' "${C:0:12}"
 
