@@ -69,7 +69,7 @@ func get(url string, accept string) ([]byte, error) {
 }
 
 func main() {
-	fmt.Printf("\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer from github.com/%s ...\n", repo)
+	fmt.Printf("\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer ...\n")
 
 	// Pin one commit so all three files come from the same version
 	ref := branch

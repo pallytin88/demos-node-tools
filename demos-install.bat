@@ -33,7 +33,6 @@ where ssh >nul 2>nul || goto :nossh
 echo.
 echo   Demos node installer
 if defined LOCAL echo   ^(local mode: uses demos-node-setup.sh from this folder^)
-if not defined LOCAL echo   Everything comes from github.com/%TOOLS_REPO%
 call :checkself
 set "MAINNET_OPEN=no"
 if defined LOCAL goto :menu

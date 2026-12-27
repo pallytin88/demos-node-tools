@@ -21,7 +21,7 @@ REPO="pallytin88/demos-node-tools"
 BRANCH="main"
 SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
-printf '\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer from github.com/%s ...\n' "$REPO"
+printf '\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer ...\n'
 fail() { printf '\n  \033[31m✘ %s\033[0m\n\n' "$*" >&2; read -rp "  Press Enter to close..." _ || true; exit 1; }
 command -v curl >/dev/null || fail "curl is missing. Linux: sudo apt install curl"
 command -v ssh-keygen >/dev/null || fail "ssh-keygen is missing. Linux: sudo apt install openssh-client"

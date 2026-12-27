@@ -7,7 +7,7 @@ REPO="@REPO@"
 BRANCH="@BRANCH@"
 SIGNER="@SIGNER@"
 
-printf '\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer from github.com/%s ...\n' "$REPO"
+printf '\n  Demos Network Node Launcher (community tool, not made by the Demos team)\n  Getting the latest installer ...\n'
 fail() { printf '\n  \033[31m✘ %s\033[0m\n\n' "$*" >&2; read -rp "  Press Enter to close..." _ || true; exit 1; }
 command -v curl >/dev/null || fail "curl is missing. Linux: sudo apt install curl"
 command -v ssh-keygen >/dev/null || fail "ssh-keygen is missing. Linux: sudo apt install openssh-client"

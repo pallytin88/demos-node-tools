@@ -433,7 +433,7 @@ fleet_auto_update() {
 # ---------------------------------------------------------------------------------------- menu
 echo
 echo "  Demos node installer"
-if [[ -z "$LOCAL" ]]; then echo "  Everything comes from github.com/$TOOLS_REPO"; else echo "  (local mode: uses demos-node-setup.sh from this folder)"; fi
+[[ -z "$LOCAL" ]] || echo "  (local mode: uses demos-node-setup.sh from this folder)"
 check_self
 fleet_auto_update
 MAINNET_OPEN=no
