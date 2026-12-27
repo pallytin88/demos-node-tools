@@ -34,7 +34,7 @@ done
 
 # Files served from the repository. LF line endings except the Windows installer.
 TOOLS=(demos-node-setup.sh demos-update demos-addons demos-switch demos-mainnet demos-monitor.py demos-guard
-       demos-install.sh mainnet.conf mainnet_peerlist.json demos-fleet.py)
+       demos-install.sh mainnet.conf mainnet_peerlist.json mainnet-status demos-fleet.py)
 BAT=demos-install.bat
 for f in "${TOOLS[@]}" "$BAT"; do [[ -f "$f" ]] || die "$f is missing in $(pwd)"; done
 

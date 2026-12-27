@@ -185,7 +185,7 @@ ok "Dependencies installed"
 
 # ----------------------------------------------------------------------------- 6. new settings
 info "6/6  Checking for new .env settings"
-EXAMPLE=""; for e in .env.example env.example; do [[ -f $e ]] && { EXAMPLE=$e; break; }; done
+EXAMPLE=""; for e in env.example .env.example; do [[ -f $e ]] && { EXAMPLE=$e; break; }; done
 if [[ -n "$EXAMPLE" && -f .env ]]; then
   missing=$(comm -13 <(grep -oE '^[A-Z0-9_]+' .env | sort -u) <(grep -oE '^[A-Z0-9_]+' "$EXAMPLE" | sort -u) || true)
   if [[ -n "$missing" ]]; then

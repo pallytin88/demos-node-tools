@@ -44,6 +44,10 @@ OMNI_PORT=53551
 GOSSIP_PORT=9095
 LOG_FILE="/var/log/demos-node-setup.log"
 
+# Nodes run testnet until the Demos team opens beta mainnet to other validators; demos-mainnet
+# (launcher option 7) moves a node over then. The Demos repository's default branch is mainbeta.
+DEFAULT_NODE_BRANCH="testnet"
+
 # Where the helper tools are published (filled in by publish.sh); demos-update keeps them current
 TOOLS_REPO="pallytin88/demos-node-tools"
 TOOLS_BRANCH="main"
@@ -354,11 +358,41 @@ else
   case "${AUTO_UPDATE,,}" in no|n|false|0) AUTO_UPDATE=no ;; *) AUTO_UPDATE=yes ;; esac
 fi
 
+# Which branch: new installs and fresh copies use testnet; an existing node keeps its branch, except
+# a node on mainbeta that was never moved to mainnet with demos-mainnet (it can't join yet)
+CLEAN_START=""; BRANCH_NOTE=""
+CUR_BRANCH=""
+if [[ -d "$TARGET_DIR/.git" ]] && id "$NODE_USER" >/dev/null 2>&1; then
+  CUR_BRANCH="$(runuser -u "$NODE_USER" -- git -C "$TARGET_DIR" branch --show-current 2>/dev/null || true)"
+fi
+UNSWITCHED_MAINBETA=no
+[[ "$CUR_BRANCH" == mainbeta && ! -f "${TARGET_HOME:-/home/$NODE_USER}/start-mainnet.sh" ]] && UNSWITCHED_MAINBETA=yes
+if [[ -z "$NODE_COMMIT" ]]; then
+  if [[ "$EXISTING_NODE" == overwrite && "$NODE_BRANCH" == mainbeta && $UNSWITCHED_MAINBETA == yes ]]; then
+    NODE_BRANCH="$DEFAULT_NODE_BRANCH"; BRANCH_NOTE=" (was mainbeta; beta mainnet isn't open yet)"
+  elif [[ -z "$NODE_BRANCH" && ( ! -d "$TARGET_DIR/.git" || "$EXISTING_NODE" == overwrite ) ]]; then
+    NODE_BRANCH="$DEFAULT_NODE_BRANCH"; BRANCH_NOTE=" (until beta mainnet opens)"
+  elif [[ -z "$NODE_BRANCH" && $UNSWITCHED_MAINBETA == yes ]]; then
+    echo
+    warn "This node is on the beta mainnet branch (mainbeta), but it was never moved to mainnet"
+    warn "with demos-mainnet. Other validators can't join beta mainnet yet, so it can't take part."
+    if [[ -n "$CONFIG_FILE" ]]; then
+      warn "Left on mainbeta (settings file). Set NODE_BRANCH=testnet to move it."
+    else
+      echo "  Moving it to testnet keeps its identity and settings, and starts it with a fresh"
+      echo "  database (the two chains' data don't mix). You can move it to beta mainnet later."
+      _m="$(ask "Move this node to testnet now? (yes/no)" "yes")"
+      if [[ "${_m,,}" != n* ]]; then
+        NODE_BRANCH="$DEFAULT_NODE_BRANCH"; CLEAN_START=yes; BRANCH_NOTE=" (moved from mainbeta; fresh database)"
+      fi
+    fi
+  fi
+fi
 if [[ -n "$NODE_COMMIT" ]]; then VERSION_DESC="commit $NODE_COMMIT"
-elif [[ -n "$NODE_BRANCH" ]]; then VERSION_DESC="branch $NODE_BRANCH"
-elif [[ -d "/home/$NODE_USER/node/.git" ]]; then
-  VERSION_DESC="keep current ($(git -C "/home/$NODE_USER/node" branch --show-current 2>/dev/null || echo 'existing checkout'))"
-else VERSION_DESC="repository default branch (mainbeta)"; fi
+elif [[ -n "$NODE_BRANCH" ]]; then VERSION_DESC="branch $NODE_BRANCH$BRANCH_NOTE"
+elif [[ -n "$CUR_BRANCH" ]]; then VERSION_DESC="keep current ($CUR_BRANCH)"
+elif [[ -d "$TARGET_DIR/.git" ]]; then VERSION_DESC="keep current (existing checkout)"
+else VERSION_DESC="repository default branch"; fi
 [[ "$EXISTING_NODE" == overwrite ]] && VERSION_DESC="fresh copy, $VERSION_DESC"
 
 cat <<EOF
@@ -707,8 +741,8 @@ fi
 if [[ -d "$NODE_DIR/.git" ]]; then
   ok "Repository already present at $NODE_DIR (branch: $(as_user 'cd ~/node && git branch --show-current'))"
 else
-  as_user "git clone $REPO_URL node"
-  ok "Cloned (default branch: $(as_user 'cd ~/node && git branch --show-current'))"
+  as_user "git clone ${NODE_BRANCH:+-b $NODE_BRANCH }$REPO_URL node"
+  ok "Cloned (branch: $(as_user 'cd ~/node && git branch --show-current'))"
 fi
 if [[ -n "$NODE_COMMIT" ]]; then
   if as_user "cd ~/node && git fetch --all -q && git checkout -q $NODE_COMMIT"; then
@@ -719,6 +753,10 @@ if [[ -n "$NODE_COMMIT" ]]; then
 elif [[ -n "$NODE_BRANCH" ]]; then
   if as_user "cd ~/node && git fetch --all -q && git checkout -q $NODE_BRANCH && git pull -q"; then
     ok "On branch $NODE_BRANCH ($(as_user 'cd ~/node && git log -1 --oneline'))"
+    if [[ "$CLEAN_START" == yes ]]; then
+      as_user "touch ~/.demos-clean-start"
+      ok "The next start uses a fresh database (the old chain's data doesn't fit testnet)"
+    fi
   else
     warn "Could not switch to branch $NODE_BRANCH (local edits? see guide 4.10); staying on the current version"
   fi
@@ -795,7 +833,9 @@ chown -R "$NODE_USER:$NODE_USER" "$NODE_DIR"
 info "8/15  Writing .env and the peer list"
 cd "$NODE_DIR"
 if [[ ! -f .env ]]; then
-  if [[ -f .env.example ]]; then cp .env.example .env; elif [[ -f env.example ]]; then cp env.example .env; else touch .env; fi
+  # env.example holds the core settings on testnet (the Demos team's own guide copies it);
+  # mainbeta only has .env.example
+  if [[ -f env.example ]]; then cp env.example .env; elif [[ -f .env.example ]]; then cp .env.example .env; else touch .env; fi
 fi
 # make sure the file ends with a newline before adding lines
 [[ -s .env && -n "$(tail -c1 .env)" ]] && echo >> .env
@@ -868,6 +908,11 @@ EXTRA=()
 if ! ls -d postgres_*/data_* >/dev/null 2>&1 && [[ " $* " != *" -c "* ]]; then
   echo "First start: creating the database (-c true)"
   EXTRA=(-c true)
+elif [[ -f "$HOME/.demos-clean-start" && " $* " != *" -c "* ]]; then
+  # Set once by the setup after moving the node to another chain: start with a fresh database
+  echo "First start on the new branch: fresh database (-c true)"
+  EXTRA=(-c true)
+  rm -f "$HOME/.demos-clean-start"
 fi
 echo "Starting node with EXPOSED_URL=$URL"
 exec ./run -u "$URL" "${EXTRA[@]}" "$@"
@@ -1070,7 +1115,7 @@ ok "Dependencies installed"
 
 # ----------------------------------------------------------------------------- 6. new settings
 info "6/6  Checking for new .env settings"
-EXAMPLE=""; for e in .env.example env.example; do [[ -f $e ]] && { EXAMPLE=$e; break; }; done
+EXAMPLE=""; for e in env.example .env.example; do [[ -f $e ]] && { EXAMPLE=$e; break; }; done
 if [[ -n "$EXAMPLE" && -f .env ]]; then
   missing=$(comm -13 <(grep -oE '^[A-Z0-9_]+' .env | sort -u) <(grep -oE '^[A-Z0-9_]+' "$EXAMPLE" | sort -u) || true)
   if [[ -n "$missing" ]]; then
@@ -1308,6 +1353,24 @@ set_env() {
   fi
 }
 unset_env() { grep -vE "^$1=" .env > .env.tmp || true; mv .env.tmp .env; }
+# A real .env built from this release's own template, so no testnet-only values stay behind.
+# The testnet .env is in the backup (demos-switch rollback restores it); your own keys move over.
+if [[ -f .env.example ]]; then
+  CARRY=()
+  for k in HELIUS_API_KEY GITHUB_TOKEN ETHERSCAN_API_KEY WHITELISTED_IPS WHITELISTED_KEYS \
+           VALIDATOR_SOLANA_RPCS TWITTER_USERNAME TWITTER_PASSWORD TWITTER_EMAIL DISCORD_API_URL \
+           DISCORD_BOT_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET HUMAN_PASSPORT_API_KEY HUMAN_PASSPORT_SCORER_ID; do
+    v="$( [[ -f .env ]] && sed -n "s/^$k=//p" .env | tail -n1 || true)"
+    [[ -n "$v" ]] && CARRY+=("$k=$v")
+  done
+  cp .env.example .env
+  [[ -n "$(tail -c1 .env)" ]] && echo >> .env
+  for kv in "${CARRY[@]}"; do set_env "${kv%%=*}" "${kv#*=}"; done
+  kept=""; for kv in "${CARRY[@]}"; do kept="$kept ${kv%%=*}"; done
+  ok "New .env from this release's .env.example${kept:+ (your keys kept:$kept)}"
+else
+  warn "This release has no .env.example: updating the existing .env instead"
+fi
 while IFS= read -r line; do   # the release's must-match chain parameters (PROD=true and friends)
   [[ "$line" =~ ^([A-Z0-9_]+)=(.*)$ ]] && set_env "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 done < docs/mainnet/parameters.env
@@ -2551,6 +2614,18 @@ EOF
   fi
 fi
 
+# ----------------------------------------------------------------------------- guided settings
+# The node's own settings (API keys) and the peer list: asked one by one instead of editing files
+if [[ -z "$CONFIG_FILE" && -x /usr/local/sbin/demos-addons ]]; then
+  echo
+  echo "  Last step: the node's settings (API keys) and the peer list from the Demos team."
+  echo "  You can answer them now, one by one, or later with the launcher's 'Fill in node settings'."
+  reply="$(ask "Fill in the node settings now? (yes/no)" "yes")"
+  if [[ "${reply,,}" != n* ]]; then
+    /usr/local/sbin/demos-addons configure --user "$NODE_USER" || warn "Settings not finished; run: sudo demos-addons configure"
+  fi
+fi
+
 # ----------------------------------------------------------------------------- summary
 SSH_CMD="ssh $NODE_USER@$PUBLIC_IP"
 if [[ "$SSH_PORT" != "22" ]]; then SSH_CMD="ssh -p $SSH_PORT $NODE_USER@$PUBLIC_IP"; fi
@@ -2581,14 +2656,12 @@ cat <<EOF
   Next steps (as $NODE_USER, in a new login so the docker group applies):
 
   1. Log in:            $SSH_CMD
-  2. Fill in .env:      nano ~/node/.env
-                        Add the values provided by the Demos team and your own
-                        API keys (guide step 4.4). Save: Ctrl+X, then Y, then Enter.
-  3. Peer list:         nano ~/node/demos_peerlist.json
-                        Paste the peer list provided by the Demos team (guide 4.9).
-                        Check it:  python3 -m json.tool ~/node/demos_peerlist.json
+  2. Settings + peers:  sudo demos-addons configure
+                        Asks for each API key and the peer list from the Demos team,
+                        one by one (skip if you just did it). Launcher option 4 does the same.
+  3. Check settings:    python3 -m json.tool ~/node/demos_peerlist.json   (peer list is valid)
   4. Start the node:    byobu
-                        ~/start-node.sh -c true      (clean start, first time only)
+                        ~/start-node.sh              (the first start creates the database)
                         Detach with F6. Later restarts: ~/start-node.sh
   5. Back up identity:  copy ~/node/.demos_identity* off the server (guide 8.2)
   6. Check it works:    curl -s http://localhost:$NODE_PORT/info | python3 -m json.tool

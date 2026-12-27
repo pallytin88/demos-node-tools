@@ -1,0 +1,4 @@
+# Beta mainnet status for the Demos Network Node Launcher. Change to yes when the Demos team opens
+# beta mainnet to other validators, then publish (publish.sh): the launcher's "Move to Beta Mainnet"
+# option stops showing "Coming Soon!" and lets everyone move their node over.
+MAINNET_OPEN=no
