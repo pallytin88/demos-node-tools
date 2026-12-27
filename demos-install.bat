@@ -40,7 +40,7 @@ call :checkself
 echo.
 echo   What would you like to do?
 echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
-echo     2^) Check a node for updates
+echo     2^) Check for updates ^(your whole fleet, or one node^)
 echo     3^) Reconnect to a setup that's running
 echo     4^) Add Telegram alerts
 echo     5^) Add a VPS to my fleet
@@ -162,6 +162,36 @@ if not defined LOCAL goto :checkupd2
 echo   Update checks need the GitHub repository ^(this copy runs in --local mode^).
 goto :menu
 :checkupd2
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" goto :checkone
+echo     a^) All nodes in your fleet
+echo     o^) One node, by its IP
+set "WHICH=a"
+set /p "WHICH=  Check which? [a]: "
+if /i "%WHICH:~0,1%"=="o" goto :checkone
+
+rem ---- whole fleet: no passwords, the nodes allow "demos-update --check" and "--quiet"
+set "WAITFILE=%TEMP%\demos-waiting.txt"
+type nul > "%WAITFILE%"
+set "NOTCHK="
+echo.
+echo ==^> Checking your fleet for updates
+call :fleetparse
+echo.
+for %%z in ("%WAITFILE%") do if %%~zz==0 goto :fleetnone
+type "%WAITFILE%"
+set "ANS=y"
+set /p "ANS=  Install the tool updates on the nodes above now? The nodes keep running. [Y/n]: "
+if /i "%ANS:~0,1%"=="n" goto :fleetdone
+for /f "usebackq tokens=1-4" %%a in ("%WAITFILE%") do call :fleetinstall %%a %%b %%c %%d
+goto :fleetdone
+:fleetnone
+echo   No tool updates waiting on the nodes that could be checked.
+:fleetdone
+if defined NOTCHK echo   Not checked:%NOTCHK%
+goto :menu
+
+:checkone
 call :askserver || goto :menu
 call :ensurekey
 call :asklogin || goto :menu
@@ -299,6 +329,77 @@ echo   when it is, and this option will then move your node over.
 goto :menu
 
 rem ========================================================================= subroutines
+:fleetparse
+rem Reads fleet.conf: [fleet] defaults, then one [name] section per node
+set "FDU=user"
+set "FDP=22"
+set "SEC="
+set "NIP="
+set "NUSR="
+set "NPRT="
+for /f "usebackq delims=" %%L in ("%FCONF%") do call :fleetline "%%L"
+call :fleetemit
+exit /b 0
+
+:fleetline
+set "LN=%~1"
+if "%LN:~0,1%"=="#" exit /b 0
+if "%LN:~0,1%"=="[" goto :fleetsection
+for /f "tokens=1,* delims==" %%a in ("%LN%") do call :fleetkv "%%a" "%%b"
+exit /b 0
+:fleetsection
+call :fleetemit
+set "SEC=%LN:~1,-1%"
+set "NIP="
+set "NUSR="
+set "NPRT="
+exit /b 0
+
+:fleetkv
+set "K=%~1"
+set "V=%~2"
+if defined K set "K=%K: =%"
+if defined V set "V=%V: =%"
+if not "%SEC%"=="fleet" goto :fleetkvnode
+if "%K%"=="node_user" set "FDU=%V%"
+if "%K%"=="ssh_port" set "FDP=%V%"
+exit /b 0
+:fleetkvnode
+if "%K%"=="ip" set "NIP=%V%"
+if "%K%"=="node_user" set "NUSR=%V%"
+if "%K%"=="ssh_port" set "NPRT=%V%"
+exit /b 0
+
+:fleetemit
+if "%SEC%"=="" exit /b 0
+if "%SEC%"=="fleet" exit /b 0
+if "%NIP%"=="" exit /b 0
+set "EU=%NUSR%"
+if "%EU%"=="" set "EU=%FDU%"
+set "EP=%NPRT%"
+if "%EP%"=="" set "EP=%FDP%"
+call :fleetcheck1 "%SEC%" "%NIP%" "%EU%" "%EP%"
+exit /b 0
+
+:fleetcheck1
+echo.
+echo   %~1 ^(%~2^)
+ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %~3@%~2 "U=/usr/local/sbin/demos-update; [ -x $U ] || exit 20; sudo -n $U --check"
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" exit /b 0
+if "%RC%"=="10" >>"%WAITFILE%" echo %~1 %~2 %~3 %~4
+if "%RC%"=="10" exit /b 0
+if "%RC%"=="20" echo   ! No demos-update on this node yet: check it with 'One node' to install it.
+if "%RC%"=="255" echo   ! Couldn't log in as %~3 ^(offline, wrong user or port, or your IP is blocked^).
+if not "%RC%"=="20" if not "%RC%"=="255" echo   ! Couldn't check without a password yet ^(it stops asking after the node's next daily check^).
+set "NOTCHK=%NOTCHK% %~1"
+exit /b 0
+
+:fleetinstall
+ssh -n -p %4 -o BatchMode=yes -o ConnectTimeout=10 %3@%2 "sudo -n /usr/local/sbin/demos-update --quiet" >nul 2>nul && echo   %1: updated
+if errorlevel 1 echo   ! %1: the update didn't finish. Check it with 'One node'.
+exit /b 0
+
 :asklogin
 rem Options 2-6: log in as root or the node user; adds your key with a password if needed
 echo   Servers set up with the Demos setup script don't allow root: use your node user there.

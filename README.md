@@ -11,7 +11,7 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | Option | What it does |
 |---|---|
 | 1. Set up a node | A new VPS, or the setup again on one. If a node is already there, it asks whether to keep it, overwrite it with a fresh copy, or cancel |
-| 2. Check a node for updates | Shows waiting tool updates and new node code; installs the tool updates if you say yes |
+| 2. Check for updates | Checks your whole fleet at once (or one node by IP): waiting tool updates and new node code. Installs the tool updates if you say yes, without asking for passwords |
 | 3. Reconnect | Back to a setup that's running, after a dropped connection |
 | 4. Add Telegram alerts | Installs the health monitor if needed, checks your bot token, finds your chat and sends a test message |
 | 5. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
@@ -52,7 +52,7 @@ Every node checks this repository once a day and about 5 minutes after every res
 
 On the VPS:
 
-From your computer: open the app (or the install command) and choose **Check a node for updates**. It shows waiting tool updates and new node code, and installs the tool updates if you say yes.
+From your computer: open the app (or the install command) and choose **Check for updates**. It checks your whole fleet (or one node), shows waiting tool updates and new node code, and installs the tool updates if you say yes.
 
 | Command | What it does |
 |---|---|
