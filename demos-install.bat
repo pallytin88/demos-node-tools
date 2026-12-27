@@ -48,7 +48,7 @@ echo     4^) Fill in node settings ^(API keys and peer list, one by one^)
 echo     5^) Add Telegram alerts
 echo     6^) Link my nodes ^(each one watches the others^)
 echo     7^) Add a VPS to my fleet
-echo     8^) Augment node security ^(any Demos node VPS, even one not set up with this tool^)
+echo     8^) Augment node security ^(see what is on for each server, and turn items on or off^)
 if "%MAINNET_OPEN%"=="yes" echo     9^) Move to Beta Mainnet
 if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
@@ -62,7 +62,7 @@ if "%CHOICE%"=="4" goto :configure
 if "%CHOICE%"=="5" goto :telegram
 if "%CHOICE%"=="6" goto :linknodes
 if "%CHOICE%"=="7" goto :addfleet
-if "%CHOICE%"=="8" goto :harden
+if "%CHOICE%"=="8" goto :security
 if "%CHOICE%"=="9" goto :mainnet
 if /i "%CHOICE%"=="q" goto :end
 echo   Type a number from 1 to 9, or q.
@@ -244,8 +244,6 @@ goto :addon
 :telegram
 set "ADDON=telegram"
 goto :addon
-:harden
-set "ADDON=harden"
 :addon
 if not defined LOCAL goto :addon2
 echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
@@ -487,6 +485,83 @@ exit /b 0
 :fleetinstall
 ssh -n -p %4 -o BatchMode=yes -o ConnectTimeout=10 %3@%2 "sudo -n /usr/local/sbin/demos-update --quiet" >nul 2>nul && echo   %1: updated
 if errorlevel 1 echo   ! %1: the update didn't finish. Check it with 'One node'.
+exit /b 0
+
+:security
+if not defined LOCAL goto :security2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:security2
+call :ensurekey
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" goto :secother_once
+:seclist
+set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
+type nul > "%LISTFILE%"
+set "FLEETACTION=fleetlist"
+call :fleetparse
+set "FLEETACTION="
+set "NCOUNT=0"
+for /f "usebackq" %%a in ("%LISTFILE%") do set /a NCOUNT+=1
+if %NCOUNT%==0 goto :secother_once
+echo.
+echo   Which server?
+set "N=0"
+for /f "usebackq tokens=1-2" %%a in ("%LISTFILE%") do call :secshow %%a %%b
+echo     o^) Another server, by its IP
+echo     b^) Back
+set "PICK="
+set /p "PICK=  Choose: "
+if not defined PICK goto :menu
+if /i "%PICK%"=="b" goto :menu
+if /i "%PICK%"=="o" goto :secother
+set "N=0"
+set "SNAME="
+for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :secpick %%a %%b %%c %%d
+if not defined SNAME echo   Type a number from the list, o, or b.
+if not defined SNAME goto :seclist
+set "OPTS=-p %PORT% -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+ssh %OPTS% -o BatchMode=yes %LOGIN%@%IP% true >nul 2>nul || goto :secnologin
+call :secsession
+goto :seclist
+:secnologin
+echo   ! Couldn't log in to %SNAME% ^(%IP%^) as %LOGIN% with your key ^(offline, wrong user or port, or your IP is blocked^).
+goto :seclist
+:secother
+call :askserver || goto :seclist
+call :asklogin || goto :seclist
+call :secsession
+goto :seclist
+:secother_once
+call :askserver || goto :menu
+call :asklogin || goto :menu
+call :secsession
+goto :menu
+
+:secshow
+set /a N+=1
+echo     %N%^) %1 ^(%2^)
+exit /b 0
+
+:secpick
+set /a N+=1
+if not "%N%"=="%PICK%" exit /b 0
+set "SNAME=%1"
+set "IP=%2"
+set "LOGIN=%3"
+set "PORT=%4"
+exit /b 0
+
+:secsession
+echo.
+echo ==^> Getting the security menu on %IP%
+set "FETCHFILE=demos-addons"
+call :remotefetch || goto :secfail
+if /i not "%LOGIN%"=="root" echo   The server asks for %LOGIN%'s sudo password.
+ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons harden"
+exit /b 0
+:secfail
+echo   The download on the VPS failed ^(see the message above^).
 exit /b 0
 
 :asklogin

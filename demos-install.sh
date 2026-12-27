@@ -433,6 +433,48 @@ fleet_auto_update() {
   else echo "  Nodes that didn't update are tried again the next time you open the launcher."; fi
 }
 
+# ------------------------------------------------------------------- 8. security: on/off, per server
+security_session() {  # IP, SSH_OPTS and LOGIN are set
+  say "Getting the security menu on $IP"
+  remote_fetch demos-addons || { warn "The download on the VPS failed (see the message above)."; return 0; }
+  [[ "$LOGIN" == root ]] || echo "  The server asks for $LOGIN's sudo password."
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons harden" || warn "The security menu stopped early (see the message above)."
+}
+
+node_security() {
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  ensure_key
+  local conf="$HOME/demos-fleet/fleet.conf" nodes pick count name user port _np
+  while :; do
+    nodes=""
+    [[ -f "$conf" ]] && nodes=$(fleet_nodes "$conf")
+    if [[ -z "$nodes" ]]; then ask_server; ask_login; security_session; return 0; fi
+    count=$(printf '%s\n' "$nodes" | grep -c .)
+    echo
+    echo "  Which server?"
+    printf '%s\n' "$nodes" | awk '{printf "    %d) %s (%s)\n", NR, $1, $2}'
+    echo "    o) Another server, by its IP"
+    echo "    b) Back"
+    read -rp "  Choose: " pick
+    case "$pick" in
+      b|B|"") return 0 ;;
+      o|O) ask_server; ask_login; security_session ;;
+      *)
+        if [[ "$pick" =~ ^[0-9]{1,3}$ ]] && (( 10#$pick >= 1 && 10#$pick <= count )); then
+          read -r name IP user port _np <<< "$(printf '%s\n' "$nodes" | sed -n "$((10#$pick))p")"
+          SSH_OPTS=(-p "$port" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+          if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$user@$IP" true 2>/dev/null; then
+            LOGIN="$user"; security_session
+          else
+            warn "Couldn't log in to $name ($IP) as $user with your key (offline, wrong user or port, or your IP is blocked)."
+          fi
+        else
+          warn "Type a number from the list, o, or b."
+        fi ;;
+    esac
+  done
+}
+
 # ------------------------------------------------------------------- 6. link my nodes together
 # Each node's health monitor compares its block height with the others (REFERENCE_URLS in
 # ~/.demos-monitor.env, which belongs to the node user: no sudo needed).
@@ -492,7 +534,7 @@ while :; do
   echo "    5) Add Telegram alerts"
   echo "    6) Link my nodes (each one watches the others)"
   echo "    7) Add a VPS to my fleet"
-  echo "    8) Augment node security (any Demos node VPS, even one not set up with this tool)"
+  echo "    8) Augment node security (see what is on for each server, and turn items on or off)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
     echo "    9) Move to Beta Mainnet"
   else
@@ -508,7 +550,7 @@ while :; do
     5) run_addon telegram ;;
     6) link_nodes ;;
     7) add_to_fleet ;;
-    8) run_addon harden ;;
+    8) node_security ;;
     9) if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
          warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
          yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon mainnet
