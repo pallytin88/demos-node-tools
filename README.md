@@ -1,10 +1,36 @@
 # Demos node tools
 
-Sets up an Ubuntu VPS (22.04, 24.04 or 26.04 LTS) as a Demos Network node, hardens it, and keeps the helper tools up to date. Nothing to download or copy by hand.
+Sets up an Ubuntu VPS (22.04, 24.04 or 26.04 LTS) as a Demos Network node, hardens it, and keeps the helper tools up to date. Nothing to copy by hand.
 
-## Install a node
+A community tool, not made by the Demos team.
 
-Run one command on **your own computer** (not on the VPS). It asks for the VPS IP and, once, the root password from your provider. Then it has the VPS download the latest setup script from this repository, checks the script's signature, and starts it.
+## Demos Network Node Launcher (the app)
+
+Double-click the app on **your own computer**. Each time it starts, it downloads the latest installer from this repository and checks its signature first, so the app itself never needs updating. Then it shows a menu:
+
+| Option | What it does |
+|---|---|
+| 1. Set up a node | A new VPS, or the setup again on one. If a node is already there, it asks whether to keep it, overwrite it with a fresh copy, or cancel |
+| 2. Check a node for updates | Shows waiting tool updates and new node code; installs the tool updates if you say yes |
+| 3. Reconnect | Back to a setup that's running, after a dropped connection |
+| 4. Add Telegram alerts | Installs the health monitor if needed, checks your bot token, finds your chat and sends a test message |
+| 5. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
+| 6. Augment node security | For any Ubuntu VPS running a Demos node, even one not set up with these tools: automatic security updates, firewall, an early firewall layer for ports Docker opens, fail2ban (never blocking your own IP), keys-only SSH, safer kernel network settings, owner-only node files and audit logging. Each step is asked first; firewall and SSH changes are tested from a second window and undone if the test fails |
+| 7. Move to Beta Mainnet | Coming soon, when the Demos team opens beta mainnet to other validators |
+
+**Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
+
+| Your computer | Get it | First open |
+|---|---|---|
+| Windows 10 or 11 | [Demos-Network-Node-Launcher-Windows.exe](https://github.com/pallytin88/demos-node-tools/raw/main/apps/Demos-Network-Node-Launcher-Windows.exe) | Windows shows "Windows protected your PC": click **More info**, then **Run anyway** |
+| macOS 11 or newer | [Demos-Network-Node-Launcher-macOS.zip](https://github.com/pallytin88/demos-node-tools/raw/main/apps/Demos-Network-Node-Launcher-macOS.zip): unzip it and drag the app to Applications | macOS says it can't check the app: click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the app's name, then confirm |
+| Linux | In a terminal, once: `curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/apps/install-linux-launcher.sh \| bash` | It appears in your app menu as Demos Network Node Launcher (or run `demos-node-launcher`) |
+
+The warnings appear because the apps aren't signed with a paid Apple or Microsoft certificate; you only see them the first time. The apps need OpenSSH, which Windows 10/11, macOS and most Linux systems already have.
+
+## Install a node without the app
+
+Run one command on **your own computer** (not on the VPS). It shows the same menu as the app. To set up a node, it asks for the VPS IP and, once, the root password from your provider. Then it has the VPS download the latest setup script from this repository, checks the script's signature, and starts it.
 
 **Windows** (Command Prompt):
 
@@ -18,18 +44,20 @@ curl -fsSLo "%TEMP%\demos-install.bat" https://raw.githubusercontent.com/pallyti
 bash <(curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/demos-install.sh)
 ```
 
-The setup runs in a tmux session on the VPS, so a dropped connection doesn't stop it. Run the same command again to reconnect. When it finishes, log in as your node user, fill in `~/node/.env` and the peer list provided by the Demos team, and start the node with `~/start-node.sh`.
+The setup runs in a tmux session on the VPS, so a dropped connection doesn't stop it. Run the app or command again and choose **Reconnect**. A server that was set up before has root login switched off: answer **y** to "already set up" and give your node user. When it finishes, log in as your node user, fill in `~/node/.env` and the peer list provided by the Demos team, and start the node with `~/start-node.sh`.
 
 ## Updates
 
-Every node checks this repository once a day and installs new versions of its helper tools. These are `demos-switch`, `demos-mainnet`, `demos-monitor`, `demos-guard`, `demos-update` and the beta mainnet settings. If Telegram alerts are set up, the node sends a message when it updates. Updates never stop, restart or change the node itself; the node's own code is updated by `./run`.
+Every node checks this repository once a day and about 5 minutes after every restart, and installs new versions of its helper tools. These are `demos-switch`, `demos-mainnet`, `demos-monitor`, `demos-guard`, `demos-addons`, `demos-update` and the beta mainnet settings. If Telegram alerts are set up, the node sends a message when it updates. Updates never stop, restart or change the node itself; the node's own code is updated by `./run`.
 
 On the VPS:
+
+From your computer: open the app (or the install command) and choose **Check a node for updates**. It shows waiting tool updates and new node code, and installs the tool updates if you say yes.
 
 | Command | What it does |
 |---|---|
 | `sudo demos-update --status` | Where updates come from, last check, automatic on/off |
-| `sudo demos-update --check` | Shows what's new, changes nothing |
+| `sudo demos-update --check` | Shows waiting tool updates and new node code, changes nothing |
 | `sudo demos-update` | Updates now |
 | `sudo demos-update --auto off` | Turns automatic updates off (`on` turns them back on) |
 | `sudo demos-update --rollback` | Puts back the versions from before the last update |
@@ -77,6 +105,7 @@ New installs use the new version at once, and existing nodes pick it up within a
 | `demos-install.bat` / `demos-install.sh` | your computer | One-command install |
 | `demos-node-setup.sh` | VPS (root) | Full setup and hardening |
 | `demos-update` | VPS | Signed daily updates of the tools |
+| `demos-addons` | VPS | Telegram alerts and security upgrades (`sudo demos-addons telegram` or `harden`) |
 | `demos-switch` | VPS | Change the node's branch, or roll back |
 | `demos-mainnet` | VPS | Move a node to beta mainnet |
 | `demos-monitor.py` | VPS | Telegram health alerts |
@@ -84,3 +113,4 @@ New installs use the new version at once, and existing nodes pick it up within a
 | `demos-fleet.py` | your computer | Manage several nodes |
 | `mainnet.conf`, `mainnet_peerlist.json` | VPS | Beta mainnet values from the Demos team |
 | `publish.sh` | your computer | Sign and publish a new version |
+| `apps/` | your computer | The launcher apps; `apps/src/build-apps.sh` rebuilds them if the repository or signing key changes |

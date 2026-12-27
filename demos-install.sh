@@ -1,13 +1,15 @@
 #!/bin/bash
 # demos-install.sh: run on YOUR computer (Mac or Linux), not on the VPS.
-# Sets up a fresh VPS as a Demos node in one go. Nothing to download or copy by hand:
+# Sets up a VPS as a Demos node, checks it for updates, reconnects to a running setup, adds Telegram
+# alerts, adds a VPS to your fleet, and augments the security of any Demos node VPS.
+# Nothing to download or copy by hand:
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/demos-install.sh)
 #
-# It asks for the VPS IP and (once) the root password, sets up your SSH key, has the VPS
-# download the latest setup script from GitHub (checked against its signature), and runs it
-# inside a tmux session on the VPS, so a dropped connection doesn't stop the setup.
-# Run it again to reconnect.
+# (The Demos Network Node Launcher app runs this same script, after checking its signature.)
+# Setting up: it asks for the VPS IP and (once) the root password, sets up your SSH key, has the
+# VPS download the latest setup script from GitHub (checked against its signature), and runs it in
+# a tmux session on the VPS, so a dropped connection doesn't stop the setup.
 #
 # Offline or testing: put demos-node-setup.sh next to this file and run  bash demos-install.sh --local
 set -euo pipefail
@@ -17,6 +19,7 @@ TOOLS_REPO="pallytin88/demos-node-tools"
 TOOLS_BRANCH="main"
 TOOLS_SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
+RAW="https://raw.githubusercontent.com/$TOOLS_REPO/$TOOLS_BRANCH"
 KEY="$HOME/.ssh/id_ed25519"
 SESSION="demos-setup"
 LOCAL=""
@@ -25,95 +28,87 @@ LOCAL=""
 
 say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+yes_no() {  # yes_no "question" y|n (default)
+  local a; read -rp "  $1 " a; a="${a:-$2}"; [[ "$a" == [yY]* ]]
+}
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -c1-64; else shasum -a 256 "$1" | cut -c1-64; fi; }
 
 command -v ssh >/dev/null || die "ssh not found. Linux: sudo apt install openssh-client"
-if [[ -n "$LOCAL" ]]; then
-  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  SCRIPT="$HERE/demos-node-setup.sh"
-  [[ -f "$SCRIPT" ]] || die "demos-node-setup.sh is not next to this file ($HERE)."
-  bash -n "$SCRIPT" || die "demos-node-setup.sh looks damaged. Download it again."
-fi
 
-echo
-echo "  Demos node installer: sets up your VPS and starts the node setup on it."
-[[ -z "$LOCAL" ]] && echo "  The setup script comes straight from github.com/$TOOLS_REPO."
-echo
-read -rp "  VPS IP address: " IP
-[[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "That doesn't look like an IP address (example: 123.45.67.89)."
-read -rp "  SSH port [22]: " PORT; PORT="${PORT:-22}"
-[[ "$PORT" =~ ^[0-9]+$ ]] || die "The port must be a number."
-read -rp "  Was this IP used by an older server, or did you reinstall it? [y/N]: " RE
-if [[ "$RE" == [yY]* ]]; then
-  ssh-keygen -R "$IP" >/dev/null 2>&1 || true
-  ssh-keygen -R "[$IP]:$PORT" >/dev/null 2>&1 || true
-  ok "Old saved key for $IP removed"
-fi
-SSH_OPTS=(-p "$PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
-
-say "1/4  Your SSH key"
-if [[ -f "$KEY.pub" ]]; then
-  ok "Using your existing key ($KEY)"
-else
-  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-  ssh-keygen -t ed25519 -N "" -f "$KEY" -C "$(whoami)@$(hostname -s 2>/dev/null || echo computer)" >/dev/null
-  ok "Created a new key ($KEY)"
-fi
-
-say "2/4  Letting your key log in to the VPS"
-LOGIN="root"; RUN="bash /root/demos-node-setup.sh"
-if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "root@$IP" true 2>/dev/null; then
-  ok "Your key already works for root@$IP"
-else
-  # A server set up with this script no longer lets root log in: use its node user instead
-  read -rp "  Was this VPS already set up with the Demos setup script before? [y/N]: " DONE_BEFORE
-  if [[ "$DONE_BEFORE" == [yY]* ]]; then
-    read -rp "  Its node user (the one you log in with): " NUSER
-    [[ "$NUSER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "That isn't a valid username."
-    ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$NUSER@$IP" true 2>/dev/null \
-      || die "Couldn't log in as $NUSER@$IP with your key. Check the user and SSH port (the setup may have changed it)."
-    ok "Logged in as $NUSER (the setup will ask for $NUSER's sudo password)"
-    LOGIN="$NUSER"; RUN="sudo bash ~/demos-node-setup.sh"
+# Started from a downloaded copy? Say so if GitHub has a newer installer.
+check_self() {
+  [[ -z "$LOCAL" && -f "${BASH_SOURCE[0]}" ]] || return 0
+  command -v curl >/dev/null || return 0
+  local want
+  want=$(curl -fsSL --max-time 10 "$RAW/SHA256SUMS" 2>/dev/null | awk '$2=="demos-install.sh"{print $1; exit}') || return 0
+  if [[ -n "$want" && "$want" != "$(sha256 "${BASH_SOURCE[0]}")" ]]; then
+    warn "A newer installer is available. Use the Demos Network Node Launcher app, or run:"
+    echo "      bash <(curl -fsSL $RAW/demos-install.sh)"
   fi
-fi
-if [[ "$LOGIN" == root ]] && ! ssh "${SSH_OPTS[@]}" -o BatchMode=yes "root@$IP" true 2>/dev/null; then
-  echo "  Enter the VPS root password (from your provider). Nothing shows as you type."
-  ssh "${SSH_OPTS[@]}" "root@$IP" \
-    "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" < "$KEY.pub" \
-    || die "Couldn't log in as root. Check the IP, port and password. If this VPS was set up with the Demos script before, root login is off: run this again and answer y to 'already set up'. If it says the host key changed, answer y to the 'older server' question."
-  ssh "${SSH_OPTS[@]}" -o BatchMode=yes "root@$IP" true 2>/dev/null || die "The key was copied but doesn't work yet. Run this installer again."
-  ok "Key login works"
-fi
+}
 
-# Existing node? The setup shows it and asks: keep it, overwrite it with a fresh copy, or cancel
-FOUND=$(ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$LOGIN@$IP" 'for d in /home/*/node; do [ -d "$d/.git" ] || [ -f "$d/.demos_identity" ] && echo "$d"; done' 2>/dev/null || true)
-if [[ -n "$FOUND" ]]; then
-  say "Existing Demos node found"
-  printf '    %s\n' $FOUND
-  echo "  The setup will show its details and ask what to do with it:"
-  echo "    1) keep it and update the setup around it (identity, .env and database stay),"
-  echo "    2) overwrite it with a fresh copy (identity, .env and peer list backed up first), or"
-  echo "    3) cancel."
-fi
+ensure_key() {
+  if [[ -f "$KEY.pub" ]]; then
+    ok "Using your SSH key ($KEY)"
+  else
+    mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+    ssh-keygen -t ed25519 -N "" -f "$KEY" -C "$(whoami)@$(hostname -s 2>/dev/null || echo computer)" >/dev/null
+    ok "Created a new SSH key ($KEY)"
+  fi
+}
 
-if [[ -n "$LOCAL" ]]; then
-  say "3/4  Copying the setup script from this computer"
-  scp -P "$PORT" -o StrictHostKeyChecking=accept-new -q "$SCRIPT" "$LOGIN@$IP:demos-node-setup.sh"
-  ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "bash -n ~/demos-node-setup.sh" || die "The copy on the VPS is damaged. Run this installer again."
-  ok "Copied to ~/demos-node-setup.sh on the VPS"
-else
-  say "3/4  The VPS downloads the latest setup script from GitHub"
+ask_server() {  # sets IP, PORT, SSH_OPTS
+  read -rp "  VPS IP address: " IP
+  [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "That doesn't look like an IP address (example: 123.45.67.89)."
+  read -rp "  SSH port [22]: " PORT; PORT="${PORT:-22}"
+  [[ "$PORT" =~ ^[0-9]+$ ]] || die "The port must be a number."
+  SSH_OPTS=(-p "$PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
+}
+
+ask_node_user() {  # sets LOGIN to the node user, after checking that the key works for it
+  local nuser
+  read -rp "  Its node user (the one you log in with): " nuser
+  [[ "$nuser" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "That isn't a valid username."
+  ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$nuser@$IP" true 2>/dev/null \
+    || die "Couldn't log in as $nuser@$IP with your key. Check the user and SSH port (the setup may have changed it). A connection that times out can mean the server blocked your IP for an hour after failed logins."
+  ok "Logged in as $nuser"
+  LOGIN="$nuser"
+}
+
+ask_login() {  # options 2-6: log in as root or the node user; adds your key with a password if needed
+  local u
+  echo "  Servers set up with the Demos setup script don't allow root: use your node user there."
+  read -rp "  Log in as [root]: " u; u="${u:-root}"
+  [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "That isn't a valid username."
+  if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$u@$IP" true 2>/dev/null; then
+    ok "Logged in as $u"
+  else
+    warn "Your key doesn't log in as $u yet. Enter $u's password once to add it (nothing shows as you type)."
+    warn "Careful: 3 wrong passwords in 10 minutes can block your IP for an hour."
+    ssh "${SSH_OPTS[@]}" "$u@$IP" \
+      "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" < "$KEY.pub" \
+      || die "Couldn't log in as $u. Check the IP, port, user and password. A connection that times out can mean the server blocked your IP for an hour after failed logins."
+    ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$u@$IP" true 2>/dev/null || die "The key was added but doesn't work yet (password-only server?)."
+    ok "Key added; logged in as $u"
+  fi
+  LOGIN="$u"
+  [[ "$LOGIN" != root ]] && echo "  You may be asked for $LOGIN's sudo password on the server."
+  return 0
+}
+
+remote_fetch() {  # remote_fetch FILE: the VPS downloads FILE from GitHub to ~/FILE, checked against the signature
   # Same commands as in demos-install.bat. The VPS checks the signature and checksum itself.
-  ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "R=$(printf %q "$TOOLS_REPO") B=$(printf %q "$TOOLS_BRANCH") S=$(printf %q "$TOOLS_SIGNER") bash -s" <<'REMOTE' \
-    || die "The download on the VPS failed (see the message above). Check that the VPS can reach github.com, then run this again."
+  ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "R=$(printf %q "$TOOLS_REPO") B=$(printf %q "$TOOLS_BRANCH") S=$(printf %q "$TOOLS_SIGNER") F=$(printf %q "$1") bash -s" <<'REMOTE'
 set -e
 command -v curl >/dev/null || apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null
-D="$HOME/demos-node-setup.sh"
+D="$HOME/$F"
 T=$(mktemp -d); cd "$T"
 C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$R/commits/$B" 2>/dev/null || true)
 [[ "$C" =~ ^[0-9a-f]{40}$ ]] || C="$B"
 U="https://raw.githubusercontent.com/$R/$C"
-curl -fsSL --retry 3 -o s.sh "$U/demos-node-setup.sh"
+curl -fsSL --retry 3 -o s.sh "$U/$F"
 curl -fsSL --retry 3 -o SUMS "$U/SHA256SUMS"
 if [[ -n "$S" ]]; then
   curl -fsSL --retry 3 -o SUMS.sig "$U/SHA256SUMS.sig"
@@ -122,26 +117,293 @@ if [[ -n "$S" ]]; then
     || { echo "  SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run."; exit 1; }
   echo "  ✔ Signature checked"
 fi
-H=$(awk '$2=="demos-node-setup.sh"{print $1; exit}' SUMS)
-[[ -n "$H" && "$(sha256sum s.sh | cut -c1-64)" == "$H" ]] || { echo "  CHECKSUM FAILED for demos-node-setup.sh. Nothing was run."; exit 1; }
+H=$(awk -v f="$F" '$2==f{print $1; exit}' SUMS)
+[[ -n "$H" && "$(sha256sum s.sh | cut -c1-64)" == "$H" ]] || { echo "  CHECKSUM FAILED for $F. Nothing was run."; exit 1; }
 bash -n s.sh
 install -m 700 s.sh "$D"
 echo "  ✔ Downloaded version ${C:0:12} to $D"
 cd /; rm -rf "$T"
 REMOTE
-fi
+}
 
-say "4/4  Starting the setup on the VPS"
-cat <<EOF
+local_fetch() {  # local_fetch FILE DEST: download FILE to this computer, checked against the signature
+  local t; t=$(mktemp -d)
+  curl -fsSL --retry 3 -o "$t/SHA256SUMS" "$RAW/SHA256SUMS" && curl -fsSL --retry 3 -o "$t/SHA256SUMS.sig" "$RAW/SHA256SUMS.sig" \
+    && curl -fsSL --retry 3 -o "$t/$1" "$RAW/$1" || { rm -rf "$t"; die "Couldn't download $1 from GitHub."; }
+  printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$t/allowed"
+  ssh-keygen -Y verify -f "$t/allowed" -I demos-tools -n demos-tools -s "$t/SHA256SUMS.sig" < "$t/SHA256SUMS" >/dev/null 2>&1 \
+    || { rm -rf "$t"; die "SIGNATURE CHECK FAILED for $1. Nothing was saved."; }
+  [[ "$(awk -v f="$1" '$2==f{print $1; exit}' "$t/SHA256SUMS")" == "$(sha256 "$t/$1")" ]] || { rm -rf "$t"; die "CHECKSUM FAILED for $1."; }
+  cp "$t/$1" "$2"; rm -rf "$t"
+}
+
+# ---------------------------------------------------------------------------- 1. set up a node
+setup_node() {
+  if [[ -n "$LOCAL" ]]; then
+    local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    SCRIPT="$here/demos-node-setup.sh"
+    [[ -f "$SCRIPT" ]] || die "demos-node-setup.sh is not next to this file ($here)."
+    bash -n "$SCRIPT" || die "demos-node-setup.sh looks damaged. Download it again."
+  fi
+  ask_server
+  if yes_no "Was this IP used by an older server, or did you reinstall it? [y/N]:" n; then
+    ssh-keygen -R "$IP" >/dev/null 2>&1 || true
+    ssh-keygen -R "[$IP]:$PORT" >/dev/null 2>&1 || true
+    ok "Old saved key for $IP removed"
+  fi
+
+  say "1/4  Your SSH key"
+  ensure_key
+
+  say "2/4  Logging in to the VPS"
+  # Asked first: a server set up with this script refuses root, and failed root logins count
+  # towards its fail2ban block (3 failures in 10 minutes = 1 hour).
+  LOGIN="root"; RUN="bash /root/demos-node-setup.sh"
+  if yes_no "Was this VPS already set up with the Demos setup script before? [y/N]:" n; then
+    ask_node_user
+    RUN="sudo bash ~/demos-node-setup.sh"
+    echo "  The setup will ask for $LOGIN's sudo password."
+  elif ssh "${SSH_OPTS[@]}" -o BatchMode=yes "root@$IP" true 2>/dev/null; then
+    ok "Your key already works for root@$IP"
+  else
+    echo "  Enter the VPS root password (from your provider). Nothing shows as you type."
+    ssh "${SSH_OPTS[@]}" "root@$IP" \
+      "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" < "$KEY.pub" \
+      || die "Couldn't log in as root. Check the IP, port and password. If this VPS was set up with the Demos script before, root login is off: run this again and answer y to 'already set up'. If it says the host key changed, answer y to the 'older server' question."
+    ssh "${SSH_OPTS[@]}" -o BatchMode=yes "root@$IP" true 2>/dev/null || die "The key was copied but doesn't work yet. Run this installer again."
+    ok "Key login works"
+  fi
+
+  # Existing node? The setup shows it and asks: keep it, overwrite it with a fresh copy, or cancel
+  local found
+  found=$(ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$LOGIN@$IP" 'for d in /home/*/node; do [ -d "$d/.git" ] || [ -f "$d/.demos_identity" ] && echo "$d"; done' 2>/dev/null || true)
+  if [[ -n "$found" ]]; then
+    say "Existing Demos node found"
+    printf '    %s\n' $found
+    echo "  The setup will show its details and ask what to do with it:"
+    echo "    1) keep it and update the setup around it (identity, .env and database stay),"
+    echo "    2) overwrite it with a fresh copy (identity, .env and peer list backed up first), or"
+    echo "    3) cancel."
+  fi
+
+  if [[ -n "$LOCAL" ]]; then
+    say "3/4  Copying the setup script from this computer"
+    scp -P "$PORT" -o StrictHostKeyChecking=accept-new -q "$SCRIPT" "$LOGIN@$IP:demos-node-setup.sh"
+    ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "bash -n ~/demos-node-setup.sh" || die "The copy on the VPS is damaged. Run this installer again."
+    ok "Copied to ~/demos-node-setup.sh on the VPS"
+  else
+    say "3/4  The VPS downloads the latest setup script from GitHub"
+    remote_fetch demos-node-setup.sh || die "The download on the VPS failed (see the message above). Check that the VPS can reach github.com, then run this again."
+  fi
+
+  say "4/4  Starting the setup on the VPS"
+  cat <<EOF
   The setup runs in a tmux session called '$SESSION' on the VPS. If your connection
-  drops, it keeps running: run this installer again (or the line below) to get back.
-    ssh -t -p $PORT $LOGIN@$IP tmux attach -t $SESSION
-  If the setup changes the SSH port or turns off root login, reconnect with your node user:
-    ssh -t -p <port> <user>@$IP $([[ $LOGIN == root ]] && echo "sudo ")tmux attach -t $SESSION
+  drops, it keeps running: run the installer again and choose 'Reconnect'.
 EOF
-read -rp "  Press Enter to start..." _
-ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" \
-  "command -v tmux >/dev/null || { echo 'Installing tmux...'; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; \
-   tmux new-session -A -s $SESSION '$RUN; echo; echo Setup finished. Type exit to close this window.; exec bash'"
+  read -rp "  Press Enter to start..." _
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" \
+    "command -v tmux >/dev/null || { echo 'Installing tmux...'; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; \
+     tmux new-session -A -s $SESSION '$RUN; echo; echo Setup finished. Type exit to close this window.; exec bash'"
+  echo
+  ok "Back on your computer. Next: log in as your node user and fill in ~/node/.env and the peer list (guide steps 5-8)."
+}
+
+# ------------------------------------------------------------------- 2. check a node for updates
+check_updates() {
+  [[ -z "$LOCAL" ]] || die "Update checks need the GitHub repository (this copy runs in --local mode)."
+  ask_server
+  ensure_key
+  ask_login
+  say "Checking $IP for updates"
+  local rc=0
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" \
+    "if command -v demos-update >/dev/null 2>&1; then sudo demos-update --check; else exit 20; fi" || rc=$?
+  case "$rc" in
+    0)  ok "No tool updates waiting." ;;
+    10) if yes_no "Install the tool updates now? The node keeps running. [Y/n]:" y; then
+          ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo demos-update" || die "The update failed (see above)."
+        fi ;;
+    20) warn "This server doesn't have demos-update yet (it was set up before tool updates existed)."
+        if yes_no "Install it now? It brings the latest tools and keeps them up to date daily. [Y/n]:" y; then
+          ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "curl -fsSL $RAW/demos-update | sudo bash -s -- --install" || die "Installing demos-update failed (see above)."
+        fi ;;
+    *)  die "The check didn't finish (see the message above)." ;;
+  esac
+}
+
+# ---------------------------------------------------------------------- 3. reconnect to a setup
+reconnect() {
+  ask_server
+  ensure_key
+  ask_login
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" \
+    "tmux has-session -t $SESSION 2>/dev/null && exec tmux attach -t $SESSION; \
+     if [ \"\$(id -u)\" != 0 ]; then sudo tmux has-session -t $SESSION 2>/dev/null && exec sudo tmux attach -t $SESSION; fi; \
+     echo '  No setup is running on this server.'"
+}
+
+# ------------------------------------------------------------- 4 and 6. Telegram alerts, security
+run_addon() {  # run_addon telegram|harden
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  ask_server
+  ensure_key
+  ask_login
+  say "Getting the helper on the VPS"
+  remote_fetch demos-addons || die "The download on the VPS failed (see the message above)."
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons $1" || warn "The helper stopped early (see the message above)."
+}
+
+# ------------------------------------------------------------------------- 5. add a VPS to the fleet
+add_to_fleet() {
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  local dir="$HOME/demos-fleet" conf name user def_user nport=""
+  conf="$dir/fleet.conf"
+  mkdir -p "$dir"
+  say "Your fleet: $conf"
+  if [[ ! -f "$conf" ]]; then
+    read -rp "  Node user on your VPSs (the same on all of them) [demos]: " def_user; def_user="${def_user:-demos}"
+    cat > "$conf" <<EOF
+# demos-fleet settings. Keep this file private (it can hold your Telegram token).
+# [fleet] = settings shared by all nodes. Each [name] section below is one node;
+# a node section can override any shared setting (for example ssh_port).
+
+[fleet]
+node_user = $def_user
+ssh_port = 22
+branch =
+commit =
+open_omni = yes
+node_port = 53550
+copy_root_key = yes
+harden_ssh = yes
+telegram_bot_token =
+telegram_chat_id =
+ssh_key =
+deploy_user = root
+deploy_port = 22
+EOF
+    chmod 600 "$conf"
+    ok "Created $conf"
+  fi
+  def_user=$(awk -F' *= *' '/^\[fleet\]/{f=1;next} /^\[/{f=0} f && $1=="node_user"{print $2; exit}' "$conf")
+  echo "  Nodes already in it: $(grep -E '^\[[^]]+\]$' "$conf" | grep -v '^\[fleet\]$' | tr -d '[]' | xargs || true)"
+  read -rp "  Name for this node (for example demos-04): " name
+  [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,30}$ && "$name" != fleet ]] || die "Use letters, digits, - or _ for the name."
+  grep -qxF "[$name]" "$conf" && die "There's already a node called $name in $conf."
+  ask_server
+  read -rp "  Its node user [${def_user:-demos}]: " user; user="${user:-${def_user:-demos}}"
+  if yes_no "Is it a beta mainnet node (port 54550)? [y/N]:" n; then nport=54550; fi
+  {
+    echo
+    echo "[$name]"
+    echo "ip = $IP"
+    [[ "$user" != "$def_user" ]] && echo "node_user = $user"
+    [[ "$PORT" != 22 ]] && echo "ssh_port = $PORT"
+    [[ -n "$nport" ]] && echo "node_port = $nport"
+  } >> "$conf"
+  ok "Added $name ($IP) to $conf"
+  if [[ ! -f "$dir/demos-fleet.py" ]] || yes_no "Update demos-fleet.py to the latest version? [Y/n]:" y; then
+    local_fetch demos-fleet.py "$dir/demos-fleet.py"
+    ok "demos-fleet.py is in $dir"
+  fi
+  if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$user@$IP" true 2>/dev/null; then
+    ok "Your key logs in as $user@$IP"
+  else
+    warn "Your key doesn't log in as $user@$IP yet. Set the server up first (option 1), or from the fleet tool:"
+    echo "      cd $dir && python3 demos-fleet.py deploy $name"
+  fi
+  echo
+  echo "  Use the fleet tool (needs Python 3) from that folder, for example:"
+  echo "      cd $dir && python3 demos-fleet.py status"
+}
+
+# --------------------------------------------- on start: roll a new GitHub version out to the fleet
+fleet_nodes() {  # prints "name ip user port" for each node in fleet.conf
+  awk -F' *= *' '
+    function flush() { if (sec != "" && sec != "fleet" && ip != "") print sec, ip, (u != "" ? u : du), (p != "" ? p : dp) }
+    /^[ \t]*#/ || /^[ \t\r]*$/ { next }
+    /^\[.*\][ \t\r]*$/ { flush(); sub(/[ \t\r]+$/, ""); sec = substr($0, 2, length($0) - 2); ip = u = p = ""; next }
+    { k = $1; gsub(/^[ \t]+/, "", k); v = $2; gsub(/[ \t\r]+$/, "", v)
+      if (sec == "fleet") { if (k == "node_user") du = v; if (k == "ssh_port") dp = v }
+      else { if (k == "ip") ip = v; if (k == "node_user") u = v; if (k == "ssh_port") p = v } }
+    END { flush() }' du=user dp=22 "$1"
+}
+
+fleet_auto_update() {
+  [[ -z "$LOCAL" ]] || return 0
+  local dir="$HOME/demos-fleet" conf state sums serial when nodes todo="" total=0
+  conf="$dir/fleet.conf"; state="$dir/.rollout"   # one line per node: "name serial-installed"
+  [[ -f "$conf" ]] && command -v curl >/dev/null || return 0
+  nodes=$(fleet_nodes "$conf"); [[ -n "$nodes" ]] || return 0
+  sums=$(curl -fsSL --max-time 10 "$RAW/SHA256SUMS" 2>/dev/null) || return 0
+  serial=$(printf '%s\n' "$sums" | sed -n 's/^# serial \([0-9][0-9]*\).*/\1/p' | head -n1)
+  when=$(printf '%s\n' "$sums" | sed -n 's/^# serial [0-9]* (\([^)]*\)).*/\1/p' | head -n1)
+  [[ -n "$serial" ]] || return 0
+  local name ip user port last
+  while read -r name ip user port; do
+    total=$((total + 1))
+    last=$(awk -v n="$name" '$1==n{print $2; exit}' "$state" 2>/dev/null || true)
+    [[ "$last" =~ ^[0-9]+$ ]] || last=0
+    (( last >= serial )) || todo="$todo$name $ip $user $port"$'\n'
+  done <<< "$nodes"
+  if [[ -z "$todo" ]]; then
+    ok "Fleet: your $total node(s) have the latest tools (published $when)"
+    return 0
+  fi
+  say "New version on GitHub (published $when): updating $(printf '%s' "$todo" | grep -c .) of your $total fleet node(s)"
+  local failed=0 out
+  while read -r name ip user port; do
+    [[ -n "$name" ]] || continue
+    # ssh -n: don't let ssh read the node list this loop is reading
+    out=$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
+      'U=/usr/local/sbin/demos-update
+       if [ ! -x $U ]; then echo NOUPDATER
+       elif [ "$(id -u)" = 0 ]; then $U --quiet >/dev/null 2>&1 && echo UPDATED || echo FAILED
+       elif E=$(sudo -n $U --quiet 2>&1 >/dev/null); then echo UPDATED
+       else case "$E" in *password*) echo NEEDPW ;; *) echo FAILED ;; esac; fi' 2>/dev/null) || out=UNREACHABLE
+    case "$out" in
+      UPDATED)   ok "$name ($ip): up to date"
+                 { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
+      NEEDPW)    warn "$name ($ip): asks for a password. It stops asking after its next daily check;"
+                 echo "      or update it now with 'Check a node for updates'."; failed=1 ;;
+      NOUPDATER) warn "$name ($ip): has no demos-update yet. Choose 'Check a node for updates' for it once."; failed=1 ;;
+      UNREACHABLE) warn "$name ($ip): couldn't log in as $user (offline, wrong user or port, or your IP is blocked)."; failed=1 ;;
+      *)         warn "$name ($ip): the update didn't finish. Check it with 'Check a node for updates'."; failed=1 ;;
+    esac
+  done <<< "$todo"
+  if (( failed == 0 )); then ok "Fleet updated"
+  else echo "  Nodes that didn't update are tried again the next time you open the launcher."; fi
+}
+
+# ---------------------------------------------------------------------------------------- menu
 echo
-ok "Back on your computer. Next: log in as your node user and fill in ~/node/.env and the peer list (guide steps 5-8)."
+echo "  Demos node installer"
+if [[ -z "$LOCAL" ]]; then echo "  Everything comes from github.com/$TOOLS_REPO"; else echo "  (local mode: uses demos-node-setup.sh from this folder)"; fi
+check_self
+fleet_auto_update
+while :; do
+  echo
+  echo "  What would you like to do?"
+  echo "    1) Set up a node (a new VPS, or run the setup again on one)"
+  echo "    2) Check a node for updates"
+  echo "    3) Reconnect to a setup that's running"
+  echo "    4) Add Telegram alerts"
+  echo "    5) Add a VPS to my fleet"
+  echo "    6) Augment node security (any Demos node VPS, even one not set up with this tool)"
+  printf '\033[90m    7) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+  echo "    q) Quit"
+  read -rp "  Choose 1-6 or q: " CHOICE
+  case "$CHOICE" in
+    1) setup_node; exit 0 ;;
+    2) check_updates ;;
+    3) reconnect ;;
+    4) run_addon telegram ;;
+    5) add_to_fleet ;;
+    6) run_addon harden ;;
+    7) warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce"
+       echo "    when it is, and this option will then move your node over." ;;
+    q|Q) exit 0 ;;
+    *) warn "Type a number from 1 to 6, or q." ;;
+  esac
+done

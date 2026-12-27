@@ -2,7 +2,8 @@
 # demos-update: keeps the Demos helper tools on this VPS up to date from GitHub.
 #
 #   sudo demos-update                 check for new versions and install them
-#   sudo demos-update --check         show what would change, change nothing
+#   sudo demos-update --check         show what would change, change nothing; also reports new
+#                                     node code. Exit status 10 = tool updates are waiting
 #   sudo demos-update --status        where updates come from and when it last ran
 #   sudo demos-update --auto on|off   daily automatic updates (on by default after setup)
 #   sudo demos-update --rollback      put back the versions from before the last update
@@ -11,7 +12,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/demos-update | sudo bash -s -- --install
 #
 # It updates only the helper tools: demos-switch, demos-mainnet, demos-monitor, demos-guard,
-# demos-update itself, the setup script (/root/demos-node-setup.sh) and the beta mainnet
+# demos-addons, demos-update itself, the setup script (/root/demos-node-setup.sh) and the beta mainnet
 # settings (/usr/local/share/demos/). It never stops, restarts or changes the node; the node's
 # own code is updated by ./run. Every file is checked against SHA256SUMS, and SHA256SUMS
 # against the publisher's SSH signature, before anything is replaced.
@@ -37,6 +38,7 @@ FILES=(
   "demos-node-setup.sh|/root/demos-node-setup.sh|700|always"
   "mainnet.conf|/usr/local/share/demos/mainnet.conf|644|always"
   "mainnet_peerlist.json|/usr/local/share/demos/mainnet_peerlist.json|644|always"
+  "demos-addons|/usr/local/sbin/demos-addons|755|always"
   "demos-update|/usr/local/sbin/demos-update|755|always"
 )
 
@@ -99,11 +101,12 @@ ExecStart=/usr/local/sbin/demos-update --quiet
 EOF
   cat > /etc/systemd/system/demos-update.timer <<'EOF'
 [Unit]
-Description=Daily update check for the Demos helper tools
+Description=Update check for the Demos helper tools (daily and after every restart)
 
 [Timer]
+OnBootSec=5min
 OnCalendar=daily
-RandomizedDelaySec=6h
+RandomizedDelaySec=30min
 Persistent=true
 
 [Install]
@@ -115,7 +118,7 @@ EOF
 set_auto() {
   case "$1" in
     on)  timer_units; systemctl enable --now demos-update.timer >/dev/null 2>&1
-         ok "Automatic updates on: checked once a day" ;;
+         ok "Automatic updates on: checked once a day and after every restart" ;;
     off) systemctl disable --now demos-update.timer >/dev/null 2>&1 || true
          ok "Automatic updates off. Run 'sudo demos-update' to update by hand." ;;
     *)   die "Use --auto on or --auto off" ;;
@@ -149,6 +152,57 @@ status() {
     echo "  Automatic    : on (next: $(systemctl show demos-update.timer -p NextElapseUSecRealtime --value 2>/dev/null || echo '?'))"
   else echo "  Automatic    : off"; fi
   echo "  Log          : $LOG"
+}
+
+# New commits for the node itself (reported only; the node updates its own code when it starts)
+node_code_status() {
+  local d owner branch behind
+  for d in /home/*/node; do
+    [[ -d "$d/.git" ]] || continue
+    owner="$(stat -c %U "$d")"
+    branch="$(runuser -u "$owner" -- git -C "$d" branch --show-current 2>/dev/null || true)"
+    if ! timeout 60 runuser -u "$owner" -- git -C "$d" fetch -q origin 2>/dev/null; then
+      echo "  Node code ($d): couldn't reach the node repository to check"
+      continue
+    fi
+    behind="$(runuser -u "$owner" -- git -C "$d" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo '?')"
+    if [[ "$behind" == 0 ]]; then
+      echo "  Node code ($d, branch ${branch:-?}): up to date"
+    elif [[ "$behind" == "?" ]]; then
+      echo "  Node code ($d, branch ${branch:-?}): no upstream branch to compare with"
+    else
+      echo "  Node code ($d, branch ${branch:-?}): $behind new commit(s) from the Demos team"
+      echo "    $(runuser -u "$owner" -- git -C "$d" log -1 --format='newest: %s (%cs)' '@{u}' 2>/dev/null)"
+      echo "    To get them: stop the node (Ctrl+C in byobu) and start it again with ~/start-node.sh;"
+      echo "    on testnet ./run pulls new code at start. On beta mainnet, follow the Demos team's update notes."
+    fi
+  done
+  return 0
+}
+
+# Lets each node user run ONLY "demos-update --quiet" and "--check" without a password, so the
+# Demos Network Node Launcher can update a whole fleet without asking for each server's password.
+ensure_sudoers() {
+  local f=/etc/sudoers.d/demos-update users="" d u tmp
+  for d in /home/*/node; do
+    [[ -d "$d" ]] || continue
+    u="$(stat -c %U "$d")"; [[ "$u" != root && "$u" != UNKNOWN ]] && users="$users $u"
+  done
+  users="$(echo "$users" | xargs -n1 2>/dev/null | sort -u | xargs)"
+  [[ -n "$users" ]] || return 0
+  tmp="$(mktemp)"
+  {
+    echo "# Written by demos-update: the Demos Network Node Launcher can update this node without a password."
+    for u in $users; do
+      echo "$u ALL=(root) NOPASSWD: /usr/local/sbin/demos-update --quiet, /usr/local/sbin/demos-update --check"
+    done
+  } > "$tmp"
+  if cmp -s "$tmp" "$f" 2>/dev/null; then rm -f "$tmp"; return 0; fi
+  if command -v visudo >/dev/null && visudo -cf "$tmp" >/dev/null 2>&1; then
+    install -m 440 -o root -g root "$tmp" "$f"; log "sudo rule for launcher updates: $users"
+  fi
+  rm -f "$tmp"
+  return 0
 }
 
 rollback() {
@@ -193,6 +247,12 @@ case "$MODE" in
   rollback) rollback; exit 0 ;;
   install) write_conf ;;
 esac
+
+ensure_sudoers
+if systemctl is-enabled --quiet demos-update.timer 2>/dev/null && ! grep -qs '^RandomizedDelaySec=30min' /etc/systemd/system/demos-update.timer; then
+  timer_units; systemctl restart demos-update.timer 2>/dev/null || true
+  log "timer updated: now also checks after every restart"
+fi
 
 exec 9>/run/demos-update.lock
 flock -n 9 || die "Another demos-update is running."
@@ -246,7 +306,8 @@ done
 
 date '+%F %T' > "$STATE/last-check"
 if [[ ${#CHANGED[@]} -eq 0 ]]; then
-  ok "Everything is up to date ($COMMIT)"
+  ok "Helper tools are up to date ($COMMIT)"
+  [[ "$MODE" == check ]] && { node_code_status; exit 0; }
   [[ -n "$SERIAL" ]] && echo "$SERIAL" > "$STATE/serial"
   [[ "$MODE" == install && -z "${NO_AUTO:-}" ]] && set_auto on
   exit 0
@@ -256,7 +317,8 @@ if [[ "$MODE" == check ]]; then
   echo "  New versions available (github.com/$TOOLS_REPO @ ${COMMIT:0:12}):"
   for e in "${CHANGED[@]}"; do IFS='|' read -r src dest _ _ <<< "$e"; echo "    $dest"; done
   echo "  Install them with:  sudo demos-update"
-  exit 0
+  node_code_status
+  exit 10
 fi
 
 # Replace each file atomically (rename), keeping the old one for --rollback.

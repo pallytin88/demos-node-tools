@@ -1,2 +1,8 @@
 * text eol=lf
 *.bat -text
+*.exe -text
+*.zip -text
+*.png -text
+*.ico -text
+*.icns -text
+*.syso -text
