@@ -1998,7 +1998,7 @@ cat > /usr/local/sbin/demos-update <<'DUPDATE'
 #   sudo demos-update --rollback      put back the versions from before the last update
 #
 # First install on a server that was set up before demos-update existed:
-#   curl -fsSL https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/demos-update | sudo bash -s -- --install
+#   in the Demos Network Node Launcher, choose "Check for updates"
 #
 # It updates only the helper tools: demos-switch, demos-mainnet, demos-monitor, demos-guard,
 # demos-addons, demos-update itself, the setup script (/root/demos-node-setup.sh) and the beta mainnet
@@ -2133,7 +2133,7 @@ EOF
 }
 
 status() {
-  echo "  Updates from : github.com/$TOOLS_REPO (branch $TOOLS_BRANCH)${TOOLS_BASE_URL:+  mirror: $TOOLS_BASE_URL}"
+  echo "  Updates from : signed releases (branch $TOOLS_BRANCH)${TOOLS_BASE_URL:+  mirror: $TOOLS_BASE_URL}"
   if [[ -n "$TOOLS_SIGNER" ]]; then echo "  Signed by    : ${TOOLS_SIGNER:0:28}...${TOOLS_SIGNER: -12}"
   else echo "  Signed by    : (no signer set: updates are refused)"; fi
   echo "  Installed    : $(cat "$STATE/commit" 2>/dev/null || echo unknown) (serial $(cat "$STATE/serial" 2>/dev/null || echo none))"
@@ -2262,7 +2262,7 @@ fi
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fetch() { curl -fsSL --retry 3 --max-time 120 -o "$TMP/$1" "$BASE/$1"; }
 
-fetch SHA256SUMS || die "Couldn't download SHA256SUMS from github.com/$TOOLS_REPO ($TOOLS_BRANCH). Is the repository public?"
+fetch SHA256SUMS || die "Couldn't download the update list ($TOOLS_BRANCH). Check that this server can reach github.com."
 [[ -n "$TOOLS_SIGNER" ]] || die "No signing key is set: refusing to install unverified files."
 fetch SHA256SUMS.sig || die "SHA256SUMS.sig is missing in the repository: refusing to update unsigned files."
 printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$TMP/allowed_signers"
@@ -2301,7 +2301,7 @@ if [[ ${#CHANGED[@]} -eq 0 ]]; then
 fi
 
 if [[ "$MODE" == check ]]; then
-  echo "  New versions available (github.com/$TOOLS_REPO @ ${COMMIT:0:12}):"
+  echo "  New versions available (${COMMIT:0:12}):"
   for e in "${CHANGED[@]}"; do IFS='|' read -r src dest _ _ <<< "$e"; echo "    $dest"; done
   echo "  Install them with:  sudo demos-update"
   node_code_status
