@@ -2657,6 +2657,24 @@ APT::Periodic::Unattended-Upgrade "1";
 EOF
 ok "Automatic security updates enabled"
 
+cat > /etc/sysctl.d/90-demos-hardening.conf <<'EOF'
+# Demos network hardening. Docker's IP forwarding is left untouched.
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+kernel.dmesg_restrict = 1
+kernel.kptr_restrict = 2
+EOF
+sysctl --system >/dev/null 2>&1 || true
+ok "Safer network settings applied"
+
 # Audit logging: records who changed or read key files, and every command run as
 # root by a logged-in person (sudo). Search with: sudo ausearch -k <key> -i (guide 8.5)
 apt-get install -y auditd >/dev/null
@@ -2722,10 +2740,44 @@ if [[ -s "$AUTH_KEYS" ]]; then
   echo "  (Mac/Linux: ~/.ssh/   Windows: %USERPROFILE%\\.ssh\\)"
   printf '\033[0m\n'
 fi
+# The SSH settings that don't touch who can log in, or how. Password and root login stay as they
+# are (also on a server where they were already turned off).
+basic_ssh() {
+  local f=/etc/ssh/sshd_config.d/01-demos-hardening.conf old rest=""
+  old="$(mktemp)"
+  if [[ -f "$f" ]]; then
+    cp -p "$f" "$old"
+    rest="$(awk '!/^[[:space:]]*#/ && NF && tolower($1)!="port" && tolower($1)!="logingracetime" && tolower($1)!="x11forwarding"' "$f")"
+  else
+    rm -f "$old"
+  fi
+  {
+    echo "# Written by demos-node-setup.sh. Comments must stay on their own lines."
+    echo "Port $SSH_PORT"
+    echo "LoginGraceTime 30"
+    echo "X11Forwarding no"
+    if [[ -n "$rest" ]]; then echo "$rest"; fi
+  } > "$f"
+  if ! sshd -t; then
+    if [[ -f "$old" ]]; then cat "$old" > "$f"; else rm -f "$f"; fi
+    rm -f "$old"; warn "SSH config check failed; SSH settings were not changed."; return 0
+  fi
+  rm -f "$old"
+  if [[ "$SSH_PORT" != "22" ]] && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+    systemctl disable --now ssh.socket
+    systemctl enable ssh
+  fi
+  systemctl restart ssh
+  ok "Other SSH protections applied (port $SSH_PORT, 30s login limit, no X11 forwarding)."
+}
+echo "  All other protections are already on. This question is only about password and root login."
+echo "  You can change either one later with the launcher's 'Augment node security'."
 if [[ ! -s "$AUTH_KEYS" ]]; then
-  warn "Skipped: $NODE_USER has no SSH key. Add one (ssh-copy-id), test the login, then re-run this script."
-elif ! preset_yes "$HARDEN_SSH" "Disable root login and password logins, allow only $NODE_USER with its key, port $SSH_PORT?"; then
-  warn "Skipped at your request."
+  warn "$NODE_USER has no SSH key, so password and root login stay as they are."
+  basic_ssh
+elif ! preset_yes "$HARDEN_SSH" "Turn off root login and password logins (only $NODE_USER with its key can log in)?"; then
+  warn "Password and root login left as they are."
+  basic_ssh
 else
   # 01- so it is read before cloud-init's 50-cloud-init.conf: sshd keeps the FIRST value it
   # reads for each setting, so a later file could otherwise switch password logins back on
@@ -2755,7 +2807,7 @@ EOF
   systemctl restart ssh
   SSH_HARDENED="yes"
   ok "SSH hardened. This session stays open."
-  if ! sshd -T 2>/dev/null | grep -qx 'passwordauthentication no'; then
+  if ! grep -qx 'passwordauthentication no' <<< "$(sshd -T 2>/dev/null)"; then
     warn "Another SSH setting still allows password logins. Check: sudo sshd -T | grep -i password"
   fi
 fi
@@ -2791,6 +2843,16 @@ if [[ "$SSH_HARDENED" == "yes" ]]; then
 
   Only close this session once that works. Root login is now disabled.
 EOF
+fi
+if [[ "$SSH_HARDENED" != "yes" && "$CURRENT_SSH_PORT" != "$SSH_PORT" ]]; then
+  cat <<EOF
+  IMPORTANT: the SSH port is now $SSH_PORT. Before closing this window, open a NEW
+  terminal on your computer and log in:
+
+      $SSH_CMD
+EOF
+fi
+if [[ "$SSH_HARDENED" == "yes" || "$CURRENT_SSH_PORT" != "$SSH_PORT" ]]; then
   [[ "$CURRENT_SSH_PORT" != "$SSH_PORT" ]] && cat <<EOF
   Once the new port works, close the old one:
       sudo ufw delete allow $CURRENT_SSH_PORT/tcp
