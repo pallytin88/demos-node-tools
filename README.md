@@ -15,9 +15,10 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 3. Reconnect | Back to a setup that's running, after a dropped connection |
 | 4. Fill in node settings | Asks for each API key (Helius, GitHub, Etherscan…) and the peer list from the Demos team, one by one, instead of editing `.env` by hand. Enter keeps the current value; missing core settings are added with their defaults |
 | 5. Add Telegram alerts | Installs the health monitor if needed, checks your bot token, finds your chat and sends a test message |
-| 6. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
-| 7. Augment node security | For any Ubuntu VPS running a Demos node, even one not set up with these tools: automatic security updates, firewall, an early firewall layer for ports Docker opens, fail2ban (never blocking your own IP), keys-only SSH, safer kernel network settings, owner-only node files and audit logging. Each step is asked first; firewall and SSH changes are tested from a second window and undone if the test fails |
-| 8. Move to Beta Mainnet | Shown as "Coming Soon!" until beta mainnet opens. Then it gets the Demos team's latest signed values, asks for your own (Helius key, identity), stops the testnet node, checks it's ready and moves it over |
+| 6. Link my nodes | Each node watches the others: its health monitor compares block heights and alerts you if it falls behind them or one stops answering. Links your whole fleet at once (no passwords), or one node by typing its other nodes' IPs |
+| 7. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
+| 8. Augment node security | For any Ubuntu VPS running a Demos node, even one not set up with these tools: automatic security updates, firewall, an early firewall layer for ports Docker opens, fail2ban (never blocking your own IP), keys-only SSH, safer kernel network settings, owner-only node files and audit logging. Each step is asked first; firewall and SSH changes are tested from a second window and undone if the test fails |
+| 9. Move to Beta Mainnet | Shown as "Coming Soon!" until beta mainnet opens. Then it gets the Demos team's latest signed values, asks for your own (Helius key, identity), stops the testnet node, checks it's ready and moves it over |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 
@@ -118,7 +119,7 @@ New installs use the new version at once, and existing nodes pick it up within a
 | `demos-install.bat` / `demos-install.sh` | your computer | One-command install |
 | `demos-node-setup.sh` | VPS (root) | Full setup and hardening |
 | `demos-update` | VPS | Signed daily updates of the tools |
-| `demos-addons` | VPS | Guided node settings, the move to beta mainnet, Telegram alerts and security upgrades (`sudo demos-addons configure`, `mainnet`, `telegram` or `harden`) |
+| `demos-addons` | VPS | Guided node settings, linking nodes, the move to beta mainnet, Telegram alerts and security upgrades (`sudo demos-addons configure`, `link`, `mainnet`, `telegram` or `harden`) |
 | `demos-switch` | VPS | Change the node's branch, or roll back |
 | `demos-mainnet` | VPS | Move a node to beta mainnet |
 | `demos-monitor.py` | VPS | Telegram health alerts |

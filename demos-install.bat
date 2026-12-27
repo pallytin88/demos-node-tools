@@ -46,24 +46,26 @@ echo     2^) Check for updates ^(your whole fleet, or one node^)
 echo     3^) Reconnect to a setup that's running
 echo     4^) Fill in node settings ^(API keys and peer list, one by one^)
 echo     5^) Add Telegram alerts
-echo     6^) Add a VPS to my fleet
-echo     7^) Augment node security ^(any Demos node VPS, even one not set up with this tool^)
-if "%MAINNET_OPEN%"=="yes" echo     8^) Move to Beta Mainnet
-if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    8^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
-if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Move to Beta Mainnet   Coming Soon!
+echo     6^) Link my nodes ^(each one watches the others^)
+echo     7^) Add a VPS to my fleet
+echo     8^) Augment node security ^(any Demos node VPS, even one not set up with this tool^)
+if "%MAINNET_OPEN%"=="yes" echo     9^) Move to Beta Mainnet
+if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
+if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-8 or q: "
+set /p "CHOICE=  Choose 1-9 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
 if "%CHOICE%"=="4" goto :configure
 if "%CHOICE%"=="5" goto :telegram
-if "%CHOICE%"=="6" goto :addfleet
-if "%CHOICE%"=="7" goto :harden
-if "%CHOICE%"=="8" goto :mainnet
+if "%CHOICE%"=="6" goto :linknodes
+if "%CHOICE%"=="7" goto :addfleet
+if "%CHOICE%"=="8" goto :harden
+if "%CHOICE%"=="9" goto :mainnet
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 8, or q.
+echo   Type a number from 1 to 9, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -181,6 +183,7 @@ type nul > "%WAITFILE%"
 set "NOTCHK="
 echo.
 echo ==^> Checking your fleet for updates
+set "FLEETACTION=fleetcheck1"
 call :fleetparse
 echo.
 for %%z in ("%WAITFILE%") do if %%~zz==0 goto :fleetnone
@@ -318,6 +321,9 @@ echo   Added %FNAME% ^(%IP%^) to %FCONF%
 call :fetchlocal demos-fleet.py "%FDIR%\demos-fleet.py" && echo   demos-fleet.py is in %FDIR%
 ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul && echo   Your key logs in as %FUSER%@%IP%
 ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul || echo   ! Your key doesn't log in as %FUSER%@%IP% yet. Set the server up first ^(option 1^).
+set "ANS=y"
+set /p "ANS=  Link all your fleet nodes to each other now (they watch each other's block height)? [Y/n]: "
+if /i not "%ANS:~0,1%"=="n" goto :linkfleet
 echo.
 echo   The launcher updates every node in this file when you publish a new version.
 echo   The fleet tool ^(needs Python 3^) works from that folder too, for example:
@@ -329,6 +335,69 @@ goto :menu
 :dupfname
 echo   There's already a node called %FNAME% in %FCONF%.
 goto :menu
+
+rem ===================================================================== 6. link my nodes
+rem Each node's health monitor compares its block height with the others (REFERENCE_URLS in
+rem ~/.demos-monitor.env, which belongs to the node user: no sudo needed).
+:linknodes
+if not defined LOCAL goto :linknodes2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:linknodes2
+echo   Linked nodes watch each other: the health monitor alerts you when a node falls behind
+echo   the others or stops answering.
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" goto :linkone_node
+echo     a^) Link all nodes in your fleet to each other
+echo     o^) One node: type its other nodes' IPs yourself
+set "WHICH=a"
+set /p "WHICH=  Which? [a]: "
+if /i "%WHICH:~0,1%"=="o" goto :linkone_node
+:linkfleet
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
+type nul > "%LISTFILE%"
+set "FLEETACTION=fleetlist"
+call :fleetparse
+set "FLEETACTION="
+set "NCOUNT=0"
+for /f "usebackq" %%a in ("%LISTFILE%") do set /a NCOUNT+=1
+if %NCOUNT% LSS 2 goto :linktoofew
+echo.
+echo ==^> Linking your fleet nodes to each other
+set "NOTLINKED="
+for /f "usebackq tokens=1-5" %%a in ("%LISTFILE%") do call :linkone %%a %%b %%c %%d %%e
+if defined NOTLINKED echo   Not linked:%NOTLINKED%
+goto :menu
+:linktoofew
+echo   Your fleet has only one node: add another one first ^(option 7^).
+goto :menu
+:linkone_node
+set "ADDON=link"
+goto :addon
+
+:fleetlist
+>>"%LISTFILE%" echo %~1 %~2 %~3 %~4 %~5
+exit /b 0
+
+:linkone
+rem %1 name  %2 ip  %3 user  %4 ssh port  %5 node port: point this node at all the others
+set "URLS="
+for /f "usebackq tokens=1-5" %%a in ("%LISTFILE%") do if not "%%a"=="%~1" call :addurl %%b %%e
+ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %~3@%~2 "U=%URLS%; set -f; F=$HOME/.demos-monitor.env; [ -f $F ] || exit 20; if grep -q ^REFERENCE_URLS= $F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=$U# $F; else echo REFERENCE_URLS=$U >> $F; fi"
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" echo   %~1 now watches: %URLS%
+if "%RC%"=="0" exit /b 0
+if "%RC%"=="20" echo   ! %~1: no health monitor for %~3 yet. Set up Telegram alerts on it first ^(option 5^).
+if "%RC%"=="255" echo   ! %~1 ^(%~2^): couldn't log in as %~3.
+if not "%RC%"=="20" if not "%RC%"=="255" echo   ! %~1: couldn't change its settings.
+set "NOTLINKED=%NOTLINKED% %~1"
+exit /b 0
+
+:addurl
+if defined URLS set "URLS=%URLS%,http://%~1:%~2"
+if not defined URLS set "URLS=http://%~1:%~2"
+exit /b 0
 
 rem ========================================================================= 7. beta mainnet
 :mainnet
@@ -345,10 +414,13 @@ rem ========================================================================= su
 rem Reads fleet.conf: [fleet] defaults, then one [name] section per node
 set "FDU=user"
 set "FDP=22"
+set "FDNP=53550"
 set "SEC="
 set "NIP="
 set "NUSR="
 set "NPRT="
+set "NNP="
+if not defined FLEETACTION set "FLEETACTION=fleetcheck1"
 for /f "usebackq delims=" %%L in ("%FCONF%") do call :fleetline "%%L"
 call :fleetemit
 exit /b 0
@@ -365,6 +437,7 @@ set "SEC=%LN:~1,-1%"
 set "NIP="
 set "NUSR="
 set "NPRT="
+set "NNP="
 exit /b 0
 
 :fleetkv
@@ -375,11 +448,13 @@ if defined V set "V=%V: =%"
 if not "%SEC%"=="fleet" goto :fleetkvnode
 if "%K%"=="node_user" set "FDU=%V%"
 if "%K%"=="ssh_port" set "FDP=%V%"
+if "%K%"=="node_port" if defined V set "FDNP=%V%"
 exit /b 0
 :fleetkvnode
 if "%K%"=="ip" set "NIP=%V%"
 if "%K%"=="node_user" set "NUSR=%V%"
 if "%K%"=="ssh_port" set "NPRT=%V%"
+if "%K%"=="node_port" set "NNP=%V%"
 exit /b 0
 
 :fleetemit
@@ -390,7 +465,9 @@ set "EU=%NUSR%"
 if "%EU%"=="" set "EU=%FDU%"
 set "EP=%NPRT%"
 if "%EP%"=="" set "EP=%FDP%"
-call :fleetcheck1 "%SEC%" "%NIP%" "%EU%" "%EP%"
+set "ENP=%NNP%"
+if "%ENP%"=="" set "ENP=%FDNP%"
+call :%FLEETACTION% "%SEC%" "%NIP%" "%EU%" "%EP%" "%ENP%"
 exit /b 0
 
 :fleetcheck1

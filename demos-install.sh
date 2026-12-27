@@ -227,7 +227,7 @@ check_updates() {
 check_fleet() {
   local nodes="$1" name ip user port rc waiting="" needpw="" none="" unreach="" serial
   say "Checking your fleet for updates"
-  while read -r name ip user port; do
+  while read -r name ip user port _np; do
     printf '\n  \033[1m%s\033[0m (%s)\n' "$name" "$ip"
     rc=0
     ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
@@ -248,7 +248,7 @@ check_fleet() {
     if yes_no "Install the tool updates on $count node(s) now? The nodes keep running. [Y/n]:" y; then
       serial=$(curl -fsSL --max-time 10 "$RAW/SHA256SUMS" 2>/dev/null | sed -n 's/^# serial \([0-9][0-9]*\).*/\1/p' | head -n1 || true)
       local state="$HOME/demos-fleet/.rollout"
-      while read -r name ip user port; do
+      while read -r name ip user port _np; do
         [[ -n "$name" ]] || continue
         if ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 "$user@$ip" 'sudo -n /usr/local/sbin/demos-update --quiet' >/dev/null 2>&1; then
           ok "$name: updated"
@@ -298,7 +298,7 @@ reconnect() {
 }
 
 # ------------------------------------------------------------- 4 and 6. Telegram alerts, security
-run_addon() {  # run_addon configure|telegram|harden|mainnet
+run_addon() {  # run_addon configure|link|telegram|harden|mainnet
   [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
   ask_server
   ensure_key
@@ -367,21 +367,24 @@ EOF
     warn "Your key doesn't log in as $user@$IP yet. Set the server up first (option 1), or from the fleet tool:"
     echo "      cd $dir && python3 demos-fleet.py deploy $name"
   fi
+  if [[ $(fleet_nodes "$conf" | grep -c .) -ge 2 ]] && yes_no "Link all your fleet nodes to each other now (they watch each other's block height)? [Y/n]:" y; then
+    link_fleet "$(fleet_nodes "$conf")"
+  fi
   echo
   echo "  Use the fleet tool (needs Python 3) from that folder, for example:"
   echo "      cd $dir && python3 demos-fleet.py status"
 }
 
 # --------------------------------------------- on start: roll a new GitHub version out to the fleet
-fleet_nodes() {  # prints "name ip user port" for each node in fleet.conf
+fleet_nodes() {  # prints "name ip user ssh-port node-port" for each node in fleet.conf
   awk -F' *= *' '
-    function flush() { if (sec != "" && sec != "fleet" && ip != "") print sec, ip, (u != "" ? u : du), (p != "" ? p : dp) }
+    function flush() { if (sec != "" && sec != "fleet" && ip != "") print sec, ip, (u != "" ? u : du), (p != "" ? p : dp), (np != "" ? np : dnp) }
     /^[ \t]*#/ || /^[ \t\r]*$/ { next }
-    /^\[.*\][ \t\r]*$/ { flush(); sub(/[ \t\r]+$/, ""); sec = substr($0, 2, length($0) - 2); ip = u = p = ""; next }
+    /^\[.*\][ \t\r]*$/ { flush(); sub(/[ \t\r]+$/, ""); sec = substr($0, 2, length($0) - 2); ip = u = p = np = ""; next }
     { k = $1; gsub(/^[ \t]+/, "", k); v = $2; gsub(/[ \t\r]+$/, "", v)
-      if (sec == "fleet") { if (k == "node_user") du = v; if (k == "ssh_port") dp = v }
-      else { if (k == "ip") ip = v; if (k == "node_user") u = v; if (k == "ssh_port") p = v } }
-    END { flush() }' du=user dp=22 "$1"
+      if (sec == "fleet") { if (k == "node_user") du = v; if (k == "ssh_port") dp = v; if (k == "node_port" && v != "") dnp = v }
+      else { if (k == "ip") ip = v; if (k == "node_user") u = v; if (k == "ssh_port") p = v; if (k == "node_port") np = v } }
+    END { flush() }' du=user dp=22 dnp=53550 "$1"
 }
 
 fleet_auto_update() {
@@ -395,7 +398,7 @@ fleet_auto_update() {
   when=$(printf '%s\n' "$sums" | sed -n 's/^# serial [0-9]* (\([^)]*\)).*/\1/p' | head -n1)
   [[ -n "$serial" ]] || return 0
   local name ip user port last
-  while read -r name ip user port; do
+  while read -r name ip user port _np; do
     total=$((total + 1))
     last=$(awk -v n="$name" '$1==n{print $2; exit}' "$state" 2>/dev/null || true)
     [[ "$last" =~ ^[0-9]+$ ]] || last=0
@@ -407,7 +410,7 @@ fleet_auto_update() {
   fi
   say "New version on GitHub (published $when): updating $(printf '%s' "$todo" | grep -c .) of your $total fleet node(s)"
   local failed=0 out
-  while read -r name ip user port; do
+  while read -r name ip user port _np; do
     [[ -n "$name" ]] || continue
     # ssh -n: don't let ssh read the node list this loop is reading
     out=$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
@@ -430,6 +433,47 @@ fleet_auto_update() {
   else echo "  Nodes that didn't update are tried again the next time you open the launcher."; fi
 }
 
+# ------------------------------------------------------------------- 6. link my nodes together
+# Each node's health monitor compares its block height with the others (REFERENCE_URLS in
+# ~/.demos-monitor.env, which belongs to the node user: no sudo needed).
+link_fleet() {
+  local nodes="$1" name ip user port others out linked=0 failed=""
+  if [[ $(printf '%s\n' "$nodes" | grep -c .) -lt 2 ]]; then
+    warn "Your fleet has only one node: add another one first (option 7)."; return 0
+  fi
+  say "Linking your fleet nodes to each other"
+  while read -r name ip user port _np; do
+    others=$(printf '%s\n' "$nodes" | awk -v me="$name" '$1 != me {printf "%shttp://%s:%s", (n++ ? "," : ""), $2, $5}')
+    out=$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
+      "U='$others'; set -f; F=\$HOME/.demos-monitor.env; [ -f \$F ] || exit 20; if grep -q ^REFERENCE_URLS= \$F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=\$U# \$F; else echo REFERENCE_URLS=\$U >> \$F; fi" 2>&1) \
+      && { ok "$name now watches: $others"; linked=$((linked + 1)); continue; }
+    case $? in
+      20)  warn "$name: no health monitor for $user yet. Set up Telegram alerts on it first (option 5)." ;;
+      255) warn "$name ($ip): couldn't log in as $user." ;;
+      *)   warn "$name: couldn't change its settings ($out)" ;;
+    esac
+    failed="$failed $name"
+  done <<< "$nodes"
+  ok "$linked node(s) linked"
+  [[ -n "$failed" ]] && echo "  Not linked:$failed"
+  return 0
+}
+
+link_nodes() {
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  local conf="$HOME/demos-fleet/fleet.conf" nodes=""
+  [[ -f "$conf" ]] && nodes=$(fleet_nodes "$conf")
+  echo "  Linked nodes watch each other: the health monitor alerts you when a node falls behind"
+  echo "  the others or stops answering."
+  if [[ -n "$nodes" ]]; then
+    echo "    a) Link all $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet to each other"
+    echo "    o) One node: type its other nodes' IPs yourself"
+    local which; read -rp "  Which? [a]: " which
+    if [[ "${which:-a}" != [oO]* ]]; then link_fleet "$nodes"; return 0; fi
+  fi
+  run_addon link
+}
+
 # ---------------------------------------------------------------------------------------- menu
 echo
 echo "  Demos node installer"
@@ -446,30 +490,32 @@ while :; do
   echo "    3) Reconnect to a setup that's running"
   echo "    4) Fill in node settings (API keys and peer list, one by one)"
   echo "    5) Add Telegram alerts"
-  echo "    6) Add a VPS to my fleet"
-  echo "    7) Augment node security (any Demos node VPS, even one not set up with this tool)"
+  echo "    6) Link my nodes (each one watches the others)"
+  echo "    7) Add a VPS to my fleet"
+  echo "    8) Augment node security (any Demos node VPS, even one not set up with this tool)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
-    echo "    8) Move to Beta Mainnet"
+    echo "    9) Move to Beta Mainnet"
   else
-    printf '\033[90m    8) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+    printf '\033[90m    9) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
   echo "    q) Quit"
-  read -rp "  Choose 1-8 or q: " CHOICE
+  read -rp "  Choose 1-9 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
     3) reconnect ;;
     4) run_addon configure ;;
     5) run_addon telegram ;;
-    6) add_to_fleet ;;
-    7) run_addon harden ;;
-    8) if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
+    6) link_nodes ;;
+    7) add_to_fleet ;;
+    8) run_addon harden ;;
+    9) if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
          warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
          yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon mainnet
        else
          run_addon mainnet
        fi ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 8, or q." ;;
+    *) warn "Type a number from 1 to 9, or q." ;;
   esac
 done

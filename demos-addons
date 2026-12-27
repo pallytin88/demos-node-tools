@@ -5,6 +5,8 @@
 #                                the current one) and the peer list, instead of editing files by hand
 #   sudo demos-addons mainnet    Move the node to beta mainnet: asks for your values, then runs
 #                                demos-mainnet (only once the Demos team opens beta mainnet)
+#   sudo demos-addons link       Link this node to your other nodes: the health monitor compares
+#                                block heights and alerts you if this one falls behind them
 #   sudo demos-addons telegram   Telegram alerts: installs the health monitor if it's missing,
 #                                checks your bot token, finds your chat and sends a test message
 #   sudo demos-addons harden     Security upgrades for any Ubuntu VPS running a Demos node,
@@ -686,10 +688,57 @@ mainnet() {
   return 0
 }
 
+# ============================================================================ link
+link() {
+  say "Link this node to your other nodes"
+  echo "  The health monitor compares this node's block height with your other nodes, and"
+  echo "  alerts you if it falls behind them (or if they stop answering)."
+  pick_node_user
+  local cfg="$USER_HOME/.demos-monitor.env" cur input list="" bad="" r port=53550
+  if [[ ! -f "$cfg" ]]; then
+    warn "This node has no health monitor yet. Set up Telegram alerts first (it installs the monitor),"
+    echo "  then link the nodes."
+    return 0
+  fi
+  [[ -f "$USER_HOME/start-mainnet.sh" ]] && port=54550
+  cur="$(env_get "$cfg" REFERENCE_URLS)"
+  echo
+  echo "  Linked now: ${cur:-none}"
+  while :; do
+    input="$(ask "IPs of your other nodes, comma-separated (Enter keeps the list, - removes all):" "")"
+    input="${input// /}"
+    [[ -z "$input" ]] && { ok "Kept: ${cur:-none}"; return 0; }
+    [[ "$input" == "-" ]] && { list=""; break; }
+    list=""; bad=""
+    IFS=',' read -ra parts <<< "$input"
+    for r in "${parts[@]}"; do
+      [[ -z "$r" ]] && continue
+      if [[ "$r" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then r="http://$r:$port"
+      elif [[ "$r" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]{1,5}$ ]]; then r="http://$r"
+      fi
+      if [[ "$r" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$ ]]; then list="${list:+$list,}$r"; else bad="$r"; fi
+    done
+    [[ -z "$bad" ]] && break
+    warn "That doesn't look like an IP address: $bad"
+  done
+  if [[ -n "$list" ]]; then
+    IFS=',' read -ra parts <<< "$list"
+    for r in "${parts[@]}"; do
+      if curl -fsS --max-time 8 "$r/info" >/dev/null 2>&1; then ok "$r answers"
+      else warn "$r doesn't answer right now (offline, or its port is closed); linked anyway"; fi
+    done
+  fi
+  env_set "$cfg" REFERENCE_URLS "$list"
+  chown "$NODE_USER:$NODE_USER" "$cfg"; chmod 600 "$cfg"
+  done_ "Linked nodes: ${list:-none}"
+  return 0
+}
+
 ARG_USER=""
 [[ "${2:-}" == "--user" ]] && ARG_USER="${3:-}"
 case "${1:-}" in
   configure) configure ;;
+  link) link ;;
   mainnet) mainnet ;;
   telegram) telegram ;;
   harden) harden ;;
