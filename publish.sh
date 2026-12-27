@@ -33,7 +33,7 @@ for a in "$@"; do
 done
 
 # Files served from the repository. LF line endings except the Windows installer.
-TOOLS=(demos-node-setup.sh demos-update demos-switch demos-mainnet demos-monitor.py demos-guard
+TOOLS=(demos-node-setup.sh demos-update demos-addons demos-switch demos-mainnet demos-monitor.py demos-guard
        demos-install.sh mainnet.conf mainnet_peerlist.json demos-fleet.py)
 BAT=demos-install.bat
 for f in "${TOOLS[@]}" "$BAT"; do [[ -f "$f" ]] || die "$f is missing in $(pwd)"; done
@@ -82,7 +82,7 @@ fi
 lf()   { awk '{sub(/\r$/,"")}1' "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"; }
 crlf() { awk '{sub(/\r$/,""); printf "%s\r\n", $0}' "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"; }
 for f in "${TOOLS[@]}"; do lf "$f"; done
-for f in demos-node-setup.sh demos-update demos-install.sh; do
+for f in demos-node-setup.sh demos-update demos-addons demos-install.sh; do
   edit "$f" "s|^TOOLS_REPO=\"[^\"]*\"\$|TOOLS_REPO=\"$REPO\"|; s|^TOOLS_BRANCH=\"[^\"]*\"\$|TOOLS_BRANCH=\"$BRANCH\"|; s|^TOOLS_SIGNER=\"[^\"]*\"\$|TOOLS_SIGNER=\"$SIGNER\"|"
 done
 lf "$BAT"
@@ -96,7 +96,7 @@ crlf "$BAT"
 ok "Repository and signer written into the installers, setup script and demos-update"
 
 # ---- 3. checks
-for f in demos-node-setup.sh demos-update demos-switch demos-mainnet demos-guard demos-install.sh; do
+for f in demos-node-setup.sh demos-update demos-addons demos-switch demos-mainnet demos-guard demos-install.sh; do
   bash -n "$f" || die "$f has a syntax error."
 done
 if command -v python3 >/dev/null && python3 -c 'pass' 2>/dev/null; then
@@ -121,6 +121,15 @@ for pair in "DSWITCH demos-switch" "DMAINNET demos-mainnet" "PYMON demos-monitor
 done
 rm -f .embedded.tmp
 bash -n demos-node-setup.sh || die "demos-node-setup.sh has a syntax error after refreshing its embedded tools."
+if [[ -d apps ]]; then
+  for f in apps/install-linux-launcher.sh apps/src/build-apps.sh apps/src/launch.sh.in; do
+    [[ -f "$f" ]] && { bash -n "$f" || die "$f has a syntax error."; }
+  done
+  # The launcher apps pin the repository and signing key: rebuild them if either changed
+  if [[ -f apps/install-linux-launcher.sh ]] && ! grep -qF "$SIGNER" apps/install-linux-launcher.sh; then
+    echo "  ! The launcher apps were built for another repository or key: run  bash apps/src/build-apps.sh  and publish again."
+  fi
+fi
 ok "All scripts checked"
 
 # ---- 4. SHA256SUMS + signature
@@ -137,7 +146,11 @@ rm -f .allowed_signers.tmp
 ok "SHA256SUMS written and signed"
 
 # ---- 5. commit and push
-[[ -f .gitattributes ]] || printf '* text eol=lf\n*.bat -text\n' > .gitattributes
+# Line endings: LF for scripts, CRLF kept for the .bat, binaries stored byte for byte
+touch .gitattributes
+for rule in '* text eol=lf' '*.bat -text' '*.exe -text' '*.zip -text' '*.png -text' '*.ico -text' '*.icns -text' '*.syso -text'; do
+  grep -qxF "$rule" .gitattributes || printf '%s\n' "$rule" >> .gitattributes
+done
 if [[ -n "$DRY" ]]; then
   ok "Dry run: nothing committed or pushed."
   exit 0
@@ -148,6 +161,7 @@ if [[ -z "$(git config user.name || true)" || -z "$(git config user.email || tru
 fi
 git add -- "${TOOLS[@]}" "$BAT" SHA256SUMS SHA256SUMS.sig .gitattributes publish.sh
 [[ -f README.md ]] && git add README.md
+[[ -d apps ]] && git add -- apps
 if git diff --cached --quiet; then ok "Nothing changed since the last publish."; exit 0; fi
 git commit -q -m "${MSG:-Update Demos node tools}" && ok "Committed"
 echo "  Pushing to GitHub (the first time, a GitHub sign-in window may open)..."

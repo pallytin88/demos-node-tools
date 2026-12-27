@@ -1,0 +1,467 @@
+#!/bin/bash
+# demos-addons: optional extras for a Demos node VPS. Run with sudo.
+#
+#   sudo demos-addons telegram   Telegram alerts: installs the health monitor if it's missing,
+#                                checks your bot token, finds your chat and sends a test message
+#   sudo demos-addons harden     Security upgrades for any Ubuntu VPS running a Demos node,
+#                                including servers NOT set up with demos-node-setup.sh. Every step
+#                                is explained and asked first; anything that could lock you out
+#                                is tested from a second window and undone if the test fails.
+#
+# The Demos Network Node Launcher runs this for you (menu options 4 and 6).
+set -Eeuo pipefail
+
+# Filled in by publish.sh
+TOOLS_REPO="pallytin88/demos-node-tools"
+TOOLS_BRANCH="main"
+TOOLS_SIGNER="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
+
+say()  { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '  \033[31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+ask()  { local a; read -r -p "  $1 " a </dev/tty || true; printf '%s' "${a:-${2:-}}"; }
+yes_no() { local a; a="$(ask "$1" "$2")"; [[ "$a" == [yY]* ]]; }
+DONE=(); SKIPPED=()
+done_()  { DONE+=("$1"); ok "$1"; }
+skip_()  { SKIPPED+=("$1"); warn "Skipped: $1"; }
+
+[[ $EUID -eq 0 ]] || die "Run it with sudo:  sudo bash $0 ${1:-}"
+export DEBIAN_FRONTEND=noninteractive
+apt_install() { apt-get -o DPkg::Lock::Timeout=600 install -y "$@" >/dev/null; }
+
+# Download a file from the tools repository and check it against the signed SHA256SUMS
+TMP=""; cleanup() { [[ -n "$TMP" ]] && rm -rf "$TMP"; return 0; }; trap cleanup EXIT
+fetch_verified() {  # fetch_verified NAME DEST MODE
+  [[ "$TOOLS_REPO" != YOUR-GITHUB-NAME/* ]] || die "No GitHub repository is set in this script."
+  if [[ -z "$TMP" ]]; then
+    TMP=$(mktemp -d)
+    local c; c=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$TOOLS_REPO/commits/$TOOLS_BRANCH" 2>/dev/null || true)
+    [[ "$c" =~ ^[0-9a-f]{40}$ ]] || c="$TOOLS_BRANCH"
+    BASE="https://raw.githubusercontent.com/$TOOLS_REPO/$c"
+    curl -fsSL --retry 3 -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS" || die "Couldn't download SHA256SUMS from GitHub."
+    [[ -n "$TOOLS_SIGNER" ]] || die "No signing key is set: refusing to install unverified files."
+    curl -fsSL --retry 3 -o "$TMP/SHA256SUMS.sig" "$BASE/SHA256SUMS.sig" || die "Couldn't download SHA256SUMS.sig."
+    printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$TMP/allowed"
+    ssh-keygen -Y verify -f "$TMP/allowed" -I demos-tools -n demos-tools -s "$TMP/SHA256SUMS.sig" < "$TMP/SHA256SUMS" >/dev/null 2>&1 \
+      || die "SIGNATURE CHECK FAILED for the tools on GitHub. Nothing was installed."
+  fi
+  local want; want=$(awk -v f="$1" '$2==f{print $1; exit}' "$TMP/SHA256SUMS")
+  [[ -n "$want" ]] || die "$1 is not in SHA256SUMS."
+  curl -fsSL --retry 3 -o "$TMP/$1" "$BASE/$1" || die "Couldn't download $1."
+  [[ "$(sha256sum "$TMP/$1" | cut -c1-64)" == "$want" ]] || die "CHECKSUM MISMATCH for $1. Nothing was installed."
+  install -D -m "$3" "$TMP/$1" "$2"
+}
+
+# The user that runs the node
+pick_node_user() {
+  local def="" d
+  if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != root ]]; then def="$SUDO_USER"; fi
+  for d in /home/*/node; do [[ -d "$d" ]] && { def="${def:-$(stat -c %U "$d")}"; break; }; done
+  NODE_USER="$(ask "Which user runs the node? [${def:-none found}]:" "$def")"
+  id "$NODE_USER" >/dev/null 2>&1 || die "There's no user called '$NODE_USER' on this server."
+  USER_HOME="$(getent passwd "$NODE_USER" | cut -d: -f6)"
+  NODE_DIR="$USER_HOME/node"
+}
+
+# ============================================================================ telegram
+telegram() {
+  say "Telegram alerts"
+  echo "  The health monitor checks the node every 5 minutes and messages you when it goes"
+  echo "  offline, loses its peers, stops making blocks or falls behind, and when it recovers."
+  pick_node_user
+  command -v curl >/dev/null || apt_install curl
+  command -v python3 >/dev/null || apt_install python3
+
+  if [[ ! -x /usr/local/bin/demos-monitor ]]; then
+    fetch_verified demos-monitor.py /usr/local/bin/demos-monitor 755
+    done_ "Health monitor installed (/usr/local/bin/demos-monitor)"
+  else
+    ok "Health monitor already installed"
+  fi
+
+  local cfg="$USER_HOME/.demos-monitor.env" port=53550
+  [[ -f "$NODE_DIR/.env" ]] && grep -q 'EXPOSED_URL=.*:54550' "$NODE_DIR/.env" && port=54550
+  if [[ ! -f "$cfg" ]]; then
+    cat > "$cfg" <<EOF
+# Settings for demos-monitor (guide 6.7). Edit with: nano ~/.demos-monitor.env
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+NODE_NAME=$(hostname)
+NODE_URL=http://localhost:$port
+# Optional: other nodes to compare block height with, comma-separated
+REFERENCE_URLS=
+MAX_LAG_BLOCKS=20
+STALL_MINUTES=15
+REMIND_HOURS=6
+EOF
+  fi
+
+  echo
+  echo "  You need a bot: in Telegram, message @BotFather, send /newbot and follow the steps."
+  echo "  It gives you a token like 123456789:ABCdef... (one bot can serve all your nodes)."
+  local token="" botname="" info
+  while :; do
+    read -r -s -p "  Paste the bot token (it won't show): " token </dev/tty || true; echo
+    token="${token//[[:space:]]/}"
+    [[ "$token" =~ ^[0-9]{5,}:[A-Za-z0-9_-]{30,}$ ]] || { warn "That doesn't look like a bot token. Try again."; continue; }
+    info=$(curl -fsS --max-time 15 "https://api.telegram.org/bot$token/getMe" 2>/dev/null || true)
+    botname=$(printf '%s' "$info" | python3 -c 'import json,sys
+try: d=json.load(sys.stdin); print(d["result"]["username"] if d.get("ok") else "")
+except Exception: print("")' 2>/dev/null)
+    [[ -n "$botname" ]] && break
+    warn "Telegram didn't accept that token. Check it and try again."
+  done
+  ok "Token works: @$botname"
+
+  echo
+  echo "  Now open Telegram and send any message to @$botname."
+  echo "  For alerts in a group instead: add @$botname to the group and send /start there."
+  local chat="" chats
+  while [[ -z "$chat" ]]; do
+    ask "Press Enter when you've sent it..." "" >/dev/null
+    chats=$(curl -fsS --max-time 15 "https://api.telegram.org/bot$token/getUpdates" 2>/dev/null | python3 -c '
+import json,sys
+seen={}
+try:
+    for u in json.load(sys.stdin).get("result",[]):
+        m=u.get("message") or u.get("channel_post") or u.get("my_chat_member") or {}
+        c=m.get("chat")
+        if c: seen[c["id"]]=c.get("title") or " ".join(x for x in (c.get("first_name"),c.get("last_name")) if x) or c.get("username") or "chat"
+except Exception: pass
+for k,v in seen.items(): print(f"{k}\t{v}")' 2>/dev/null || true)
+    if [[ -z "$chats" ]]; then
+      warn "No message found yet. Send a message to @$botname (or /start in the group), then press Enter."
+      continue
+    fi
+    if [[ $(printf '%s\n' "$chats" | wc -l) -eq 1 ]]; then
+      chat=$(printf '%s' "$chats" | cut -f1)
+    else
+      echo "  Chats found:"; printf '%s\n' "$chats" | awk -F'\t' '{printf "    %d) %s (%s)\n", NR, $2, $1}'
+      local n; n="$(ask "Which one should get the alerts? [1]:" 1)"
+      chat=$(printf '%s\n' "$chats" | sed -n "${n}p" | cut -f1)
+    fi
+  done
+  ok "Chat found: $chat"
+
+  local name; name=$(sed -n 's/^NODE_NAME=//p' "$cfg" | tail -n1)
+  name="$(ask "Name for this node in alerts [${name:-$(hostname)}]:" "${name:-$(hostname)}")"
+  set_key() { if grep -q "^$1=" "$cfg"; then sed -i "s|^$1=.*|$1=$2|" "$cfg"; else echo "$1=$2" >> "$cfg"; fi; }
+  set_key TELEGRAM_BOT_TOKEN "$token"
+  set_key TELEGRAM_CHAT_ID "$chat"
+  set_key NODE_NAME "$name"
+  chown "$NODE_USER:$NODE_USER" "$cfg"; chmod 600 "$cfg"
+  { crontab -u "$NODE_USER" -l 2>/dev/null | grep -v 'demos-monitor' || true
+    echo "*/5 * * * * /usr/local/bin/demos-monitor >> $USER_HOME/.demos-monitor.log 2>&1"
+  } | crontab -u "$NODE_USER" -
+  done_ "Alerts set up for $name (checked every 5 minutes)"
+  if runuser -u "$NODE_USER" -- /usr/local/bin/demos-monitor --test; then
+    done_ "Test message sent: check Telegram"
+  else
+    warn "The test message didn't go through. Check the settings with: nano $cfg"
+  fi
+  [[ -f /etc/demos-update.conf ]] && sed -i "s|^NOTIFY_ENV=.*|NOTIFY_ENV=$cfg|" /etc/demos-update.conf
+  return 0
+}
+
+# ============================================================================ harden
+second_window_test() {  # second_window_test SECONDS "login command": 0 = confirmed
+  echo
+  echo "  Test it now: open a NEW terminal window on your computer and log in:"
+  echo "      $2"
+  echo "  Keep THIS window open. If you don't confirm within $(( $1 / 60 )) minutes, the change is undone."
+  local reply=""
+  read -r -t "$1" -p "  Did the new login work? [y/N]: " reply </dev/tty || true
+  [[ "$reply" == [yY]* ]]
+}
+
+harden() {
+  say "Augment node security"
+  . /etc/os-release 2>/dev/null || true
+  [[ "${ID:-}" == ubuntu ]] || warn "This is made for Ubuntu (found: ${PRETTY_NAME:-unknown}). Steps may not all apply."
+  echo "  Each step is explained and asked first. Nothing here stops or restarts the node."
+
+  # What's here: SSH ports, your IP, node ports, users with keys
+  local ssh_ports client node_ports="" login_user
+  ssh_ports=$(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -nu | xargs)
+  ssh_ports="${ssh_ports:-22}"
+  client=$(who -m 2>/dev/null | sed -n 's/.*(\([0-9a-fA-F:.]*\)).*/\1/p' | head -n1)
+  login_user="${SUDO_USER:-root}"
+  PUBLIC_IP=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}')
+  PUBLIC_IP="${PUBLIC_IP:-this-server-ip}"
+  local listening; listening=$(ss -Hltn 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -nu | xargs)
+  for set in "53550 53551 9095" "54550 54551 10095"; do
+    for p in $set; do
+      if [[ " $listening " == *" ${set%% *} "* ]] || grep -qs "EXPOSED_URL=.*:${set%% *}" /home/*/node/.env; then
+        node_ports="$node_ports $set"; break
+      fi
+    done
+  done
+  node_ports=$(echo "$node_ports" | xargs -n1 2>/dev/null | sort -nu | xargs)
+  if [[ -z "$node_ports" ]]; then
+    warn "No running Demos node found. Assuming testnet ports 53550, 53551 and 9095."
+    node_ports="53550 53551 9095"
+  fi
+  echo
+  echo "  SSH port(s)  : $ssh_ports"
+  echo "  Node ports   : $node_ports"
+  echo "  You          : $login_user${client:+, connected from $client}"
+
+  # ---- 1. automatic security updates
+  say "1/7  Automatic security updates"
+  echo "  Installs Ubuntu's security fixes every day by themselves (security updates only;"
+  echo "  Docker and the node are not upgraded by this)."
+  if yes_no "Turn on automatic security updates? [Y/n]:" y; then
+    apt-get -o DPkg::Lock::Timeout=600 update -qq >/dev/null 2>&1 || true
+    apt_install unattended-upgrades
+    cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+    done_ "Automatic security updates on"
+  else skip_ "automatic security updates"; fi
+
+  # ---- 2. firewall
+  say "2/7  Firewall (UFW)"
+  local ufw_active=no
+  command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active' && ufw_active=yes
+  if [[ $ufw_active == yes ]]; then
+    echo "  UFW is already on. This only adds any missing rules for SSH and the node."
+  else
+    echo "  Blocks every incoming connection except SSH ($ssh_ports) and the node ($node_ports)."
+    echo "  Your current SSH connection stays open."
+  fi
+  if yes_no "Set up the firewall? [Y/n]:" y; then
+    command -v ufw >/dev/null || apt_install ufw
+    local p
+    for p in $ssh_ports; do ufw allow "$p/tcp" comment 'SSH' >/dev/null; done
+    for p in $node_ports; do ufw allow "$p/tcp" comment 'Demos node' >/dev/null; done
+    if [[ $ufw_active == no ]]; then
+      ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
+      ufw --force enable >/dev/null
+    fi
+    done_ "Firewall on: SSH $ssh_ports and node $node_ports allowed"
+  else skip_ "firewall"; fi
+
+  # ---- 3. Docker ports that bypass the firewall
+  say "3/7  Ports Docker opens past the firewall"
+  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+    local exposed
+    exposed=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | tr ',' '\n' | \
+      sed -n 's/.*\(0\.0\.0\.0\|\[::\]\):\([0-9]*\)->.*/\2/p' | sort -nu | xargs)
+    local extra=""
+    for p in $exposed; do [[ " $node_ports " == *" $p "* ]] || extra="$extra $p"; done
+    extra=$(echo "$extra" | xargs)
+    if [[ -n "$extra" ]]; then
+      warn "Docker publishes these ports to the internet, which UFW can't block: $extra"
+      echo "  (For example the node's database on 5332.) demos-guard adds an early firewall layer"
+      echo "  that blocks them before Docker sees the connection, leaving SSH and the node open."
+    else
+      echo "  No extra Docker ports are open to the internet right now. demos-guard still protects"
+      echo "  against containers that publish ports later."
+    fi
+    if [[ -x /usr/local/sbin/demos-guard ]] && systemctl is-enabled --quiet demos-guard 2>/dev/null; then
+      for p in $ssh_ports $node_ports; do /usr/local/sbin/demos-guard allow "$p" >/dev/null 2>&1 || true; done
+      done_ "demos-guard already on; SSH and node ports allowed"
+    elif yes_no "Install demos-guard? [Y/n]:" y; then
+      command -v nft >/dev/null || apt_install nftables
+      fetch_verified demos-guard /usr/local/sbin/demos-guard 755
+      local iface; iface="$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+      if [[ -z "$iface" ]]; then
+        skip_ "demos-guard (couldn't find the public network interface)"
+      else
+        [[ -f /etc/demos-guard.conf ]] || cat > /etc/demos-guard.conf <<EOF
+# demos-guard settings. Change ports with:  sudo demos-guard allow|remove PORT
+PUBLIC_IFACE=$iface
+TCP_PORTS="$(echo "$ssh_ports $node_ports" | xargs -n1 | sort -nu | xargs)"
+UDP_PORTS=""
+EOF
+        cat > /etc/systemd/system/demos-guard.service <<'EOF'
+[Unit]
+Description=Demos early ingress filter (nftables, before Docker NAT)
+Wants=network-pre.target
+Before=network-pre.target docker.service shutdown.target
+Conflicts=shutdown.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/demos-guard.nft
+ExecStop=/usr/sbin/nft delete table inet demos_guard
+
+[Install]
+WantedBy=sysinit.target
+EOF
+        systemctl daemon-reload
+        /usr/local/sbin/demos-guard safe-apply 180 >/dev/null
+        if second_window_test 170 "ssh $([[ $ssh_ports != 22 ]] && echo "-p ${ssh_ports%% *} ")$login_user@$PUBLIC_IP"; then
+          /usr/local/sbin/demos-guard confirm >/dev/null 2>&1 || true
+          systemctl enable demos-guard >/dev/null 2>&1
+          done_ "demos-guard on (loads at every boot, before Docker)"
+        else
+          /usr/local/sbin/demos-guard off >/dev/null 2>&1 || true
+          /usr/local/sbin/demos-guard confirm >/dev/null 2>&1 || true
+          skip_ "demos-guard (login test not confirmed, so it was switched off again)"
+        fi
+      fi
+    else skip_ "demos-guard"; fi
+  else
+    echo "  Docker isn't installed or running, so nothing to do here."
+  fi
+
+  # ---- 4. fail2ban
+  say "4/7  Block repeated failed logins (fail2ban)"
+  echo "  Blocks an IP for 1 hour after 3 failed SSH logins within 10 minutes."
+  if yes_no "Turn on fail2ban? [Y/n]:" y; then
+    apt_install fail2ban
+    local ignore="127.0.0.1/8 ::1"
+    if [[ -n "$client" ]] && yes_no "Never block your own current IP ($client)? Choose n if it changes often. [Y/n]:" y; then
+      ignore="$ignore $client"
+    fi
+    [[ -f /etc/fail2ban/jail.local ]] && cp /etc/fail2ban/jail.local "/etc/fail2ban/jail.local.bak.$(date +%s)"
+    cat > /etc/fail2ban/jail.local <<EOF
+[DEFAULT]
+ignoreip = $ignore
+
+[sshd]
+enabled  = true
+port     = $(echo "$ssh_ports" | tr ' ' ',')
+backend  = systemd
+maxretry = 3
+bantime  = 1h
+findtime = 10m
+EOF
+    systemctl enable fail2ban >/dev/null 2>&1; systemctl restart fail2ban
+    done_ "fail2ban on (never blocks: $ignore)"
+  else skip_ "fail2ban"; fi
+
+  # ---- 5. SSH: keys only
+  say "5/7  SSH: keys only, no passwords"
+  local mode="" keys_ok=no akf
+  akf="$(getent passwd "$login_user" | cut -d: -f6)/.ssh/authorized_keys"
+  [[ -s "$akf" ]] && keys_ok=yes
+  if [[ $keys_ok == no ]]; then
+    skip_ "SSH lockdown ($login_user has no SSH key in $akf; add one, then run this again)"
+  else
+    if [[ "$login_user" != root ]] && id -nG "$login_user" | grep -qwE 'sudo|admin|wheel'; then
+      mode=user
+      echo "  Turns off password logins and root login. You keep logging in as $login_user with your key."
+    else
+      mode=root
+      echo "  Turns off password logins. Root can still log in, but only with a key."
+      echo "  (For root login off too, log in as a user with sudo and an SSH key and run this again.)"
+    fi
+    if ! grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
+      skip_ "SSH lockdown (this sshd_config doesn't read /etc/ssh/sshd_config.d; change it by hand)"
+    elif yes_no "Lock SSH down to keys only? [Y/n]:" y; then
+      # 01- so it comes before cloud-init's 50-cloud-init.conf: sshd keeps the first value it reads
+      local f=/etc/ssh/sshd_config.d/01-demos-hardening.conf
+      [[ -f "$f" ]] && cp "$f" "$f.bak.$(date +%s)"
+      {
+        echo "# Written by demos-addons harden. Comments must stay on their own lines."
+        echo "PasswordAuthentication no"
+        echo "KbdInteractiveAuthentication no"
+        echo "PubkeyAuthentication yes"
+        if [[ $mode == user ]]; then echo "PermitRootLogin no"; else echo "PermitRootLogin prohibit-password"; fi
+        echo "MaxAuthTries 3"
+        echo "LoginGraceTime 30"
+        echo "X11Forwarding no"
+      } > "$f"
+      if ! sshd -t 2>/dev/null; then
+        rm -f "$f"; skip_ "SSH lockdown (the SSH config check failed, so nothing was changed)"
+      else
+        systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+        if second_window_test 170 "ssh $([[ $ssh_ports != 22 ]] && echo "-p ${ssh_ports%% *} ")$login_user@$PUBLIC_IP"; then
+          if sshd -T 2>/dev/null | grep -qx 'passwordauthentication no'; then
+            done_ "SSH locked down to keys$([[ $mode == user ]] && echo ', root login off')"
+          else
+            warn "Another SSH setting still allows passwords. Check: sudo sshd -T | grep -i password"
+            DONE+=("SSH lockdown written, but another setting overrides it")
+          fi
+        else
+          rm -f "$f"; systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+          skip_ "SSH lockdown (login test not confirmed, so it was undone)"
+        fi
+      fi
+    else skip_ "SSH lockdown"; fi
+  fi
+
+  # ---- 6. kernel network settings + file permissions
+  say "6/7  Network settings and node file permissions"
+  echo "  Safer kernel network settings (SYN-flood protection, no ICMP redirects or source"
+  echo "  routing), and the node identity and .env readable only by their owner."
+  if yes_no "Apply these? [Y/n]:" y; then
+    cat > /etc/sysctl.d/90-demos-hardening.conf <<'EOF'
+# Written by demos-addons harden. Docker's IP forwarding is left untouched.
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+kernel.dmesg_restrict = 1
+kernel.kptr_restrict = 2
+EOF
+    sysctl --system >/dev/null 2>&1 || true
+    local d n=0 f
+    for d in /home/*/node; do
+      for f in "$d"/.demos_identity* "$d/.env"; do [[ -f "$f" ]] && { chmod 600 "$f"; n=$((n+1)); }; done
+    done
+    done_ "Network settings applied; $n node file(s) set to owner-only"
+  else skip_ "network settings and file permissions"; fi
+
+  # ---- 7. audit logging
+  say "7/7  Audit logging"
+  echo "  Records who read or changed the node identity and settings, SSH and firewall settings,"
+  echo "  and every command run with sudo. Search later with: sudo ausearch -k demos_identity -i"
+  if yes_no "Turn on audit logging? [Y/n]:" y; then
+    apt_install auditd
+    {
+      echo "# Demos node audit rules (written by demos-addons harden). Keys in -k are for ausearch."
+      echo "-i"
+      for d in /home/*/node; do
+        [[ -d "$d" ]] || continue
+        echo "-w $d/.demos_identity -p rwa -k demos_identity"
+        echo "-w $d/.env -p wa -k demos_config"
+        echo "-w $d/demos_peerlist.json -p wa -k demos_config"
+      done
+      cat <<'EOF'
+-w /etc/ssh/sshd_config -p wa -k ssh_config
+-w /etc/ssh/sshd_config.d/ -p wa -k ssh_config
+-w /root/.ssh/ -p wa -k ssh_keys
+-w /etc/sudoers -p wa -k sudoers
+-w /etc/sudoers.d/ -p wa -k sudoers
+-w /etc/passwd -p wa -k accounts
+-w /etc/shadow -p wa -k accounts
+-w /etc/ufw/ -p wa -k firewall
+-w /etc/docker/daemon.json -p wa -k docker_config
+-w /etc/crontab -p wa -k cron
+-w /var/spool/cron/ -p wa -k cron
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k root_commands
+EOF
+    } > /etc/audit/rules.d/demos.rules
+    sed -i -E 's/^max_log_file *=.*/max_log_file = 20/; s/^num_logs *=.*/num_logs = 5/; s/^max_log_file_action *=.*/max_log_file_action = ROTATE/' /etc/audit/auditd.conf
+    systemctl enable auditd >/dev/null 2>&1; systemctl restart auditd || true
+    augenrules --load >/dev/null 2>&1 || true
+    done_ "Audit logging on"
+  else skip_ "audit logging"; fi
+
+  say "Done"
+  local x
+  for x in "${DONE[@]}"; do printf '  \033[32m✔\033[0m %s\n' "$x"; done
+  for x in "${SKIPPED[@]}"; do printf '  \033[33m-\033[0m skipped: %s\n' "$x"; done
+  echo
+  echo "  Telegram alerts aren't part of this: use 'Add Telegram alerts' in the launcher."
+  return 0
+}
+
+case "${1:-}" in
+  telegram) telegram ;;
+  harden) harden ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

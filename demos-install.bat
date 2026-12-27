@@ -1,108 +1,113 @@
 @echo off
 rem demos-install.bat: run on YOUR Windows computer, not on the VPS.
-rem Sets up a fresh VPS as a Demos node in one go. Nothing to download or copy by hand.
-rem In Command Prompt:
+rem Sets up a VPS as a Demos node, checks it for updates, reconnects to a running setup, adds Telegram
+rem alerts, adds a VPS to your fleet, and augments the security of any Demos node VPS.
+rem Nothing to download or copy by hand. In Command Prompt:
 rem   curl -fsSLo "%TEMP%\demos-install.bat" https://raw.githubusercontent.com/pallytin88/demos-node-tools/main/demos-install.bat && "%TEMP%\demos-install.bat"
-rem It sets up your SSH key, has the VPS download the latest setup script from GitHub
-rem (checked against its signature), and runs it there in a tmux session.
+rem (The Demos Network Node Launcher app runs this same file, after checking its signature.)
 rem Offline or testing: put demos-node-setup.sh next to this file and run  demos-install.bat --local
 setlocal EnableExtensions
+rem Remember where this file is before SHIFT, which also moves %0
+set "SELF=%~f0"
+set "SELFDIR=%~dp0"
 if /i "%~1"=="--window" goto :inwindow
 start "Demos node installer" cmd /k call "%~f0" --window %*
 exit /b
 :inwindow
 shift
 title Demos node installer
+for /f %%e in ('echo prompt $E^| cmd') do set "ESC=%%e"
 
 rem Filled in by publish.sh
 set "TOOLS_REPO=pallytin88/demos-node-tools"
 set "TOOLS_BRANCH=main"
 set "TOOLS_SIGNER=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM08adFbiScqQbu5Z/hOUk9ZGW5GGSDp7/o/QJErNSQi"
 
+set "RAW=https://raw.githubusercontent.com/%TOOLS_REPO%/%TOOLS_BRANCH%"
+set "KEY=%USERPROFILE%\.ssh\id_ed25519"
 set "LOCAL="
 if /i "%~1"=="--local" set "LOCAL=1"
 if "%TOOLS_REPO:~0,17%"=="YOUR-GITHUB-NAME/" set "LOCAL=1"
-if not defined LOCAL goto :haveinput
-cd /d "%~dp0"
-if exist "demos-node-setup.sh" goto :haveinput
-echo.
-echo   demos-node-setup.sh is not in this folder: "%~dp0"
-echo   Put both files in the same folder and run this again.
-goto :end
-:haveinput
-where ssh >nul 2>nul || (
-  echo.
-  echo   The ssh command is missing. Install it: Settings ^> Apps ^> Optional features ^> OpenSSH Client.
-  goto :end
-)
+where ssh >nul 2>nul || goto :nossh
 
 echo.
-echo   Demos node installer: sets up your VPS and starts the node setup on it.
-if not defined LOCAL echo   The setup script comes straight from github.com/%TOOLS_REPO%.
+echo   Demos node installer
+if defined LOCAL echo   ^(local mode: uses demos-node-setup.sh from this folder^)
+if not defined LOCAL echo   Everything comes from github.com/%TOOLS_REPO%
+call :checkself
+
+:menu
 echo.
-set "IP="
-set /p "IP=  VPS IP address: "
-if "%IP%"=="" goto :end
-echo %IP%| findstr /r "^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul || (
-  echo   That doesn't look like an IP address ^(example: 123.45.67.89^).
-  goto :end
-)
-set "PORT=22"
-set /p "PORT=  SSH port [22]: "
+echo   What would you like to do?
+echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
+echo     2^) Check a node for updates
+echo     3^) Reconnect to a setup that's running
+echo     4^) Add Telegram alerts
+echo     5^) Add a VPS to my fleet
+echo     6^) Augment node security ^(any Demos node VPS, even one not set up with this tool^)
+if defined ESC echo %ESC%[90m    7^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
+if not defined ESC echo     7^) Move to Beta Mainnet   Coming Soon!
+echo     q^) Quit
+set "CHOICE="
+set /p "CHOICE=  Choose 1-6 or q: "
+if "%CHOICE%"=="1" goto :setup
+if "%CHOICE%"=="2" goto :checkupd
+if "%CHOICE%"=="3" goto :reconnect
+if "%CHOICE%"=="4" goto :telegram
+if "%CHOICE%"=="5" goto :addfleet
+if "%CHOICE%"=="6" goto :harden
+if "%CHOICE%"=="7" goto :mainnet
+if /i "%CHOICE%"=="q" goto :end
+echo   Type a number from 1 to 6, or q.
+goto :menu
+
+rem ======================================================================= 1. set up a node
+:setup
+if not defined LOCAL goto :setup2
+cd /d "%SELFDIR%"
+if exist "demos-node-setup.sh" goto :setup2
+echo.
+echo   demos-node-setup.sh is not in this folder: "%SELFDIR%"
+echo   Put both files in the same folder and run this again.
+goto :end
+:setup2
+call :askserver || goto :menu
 set "RE=n"
 set /p "RE=  Was this IP used by an older server, or did you reinstall it? [y/N]: "
-if /i "%RE:~0,1%"=="y" (
-  ssh-keygen -R %IP% >nul 2>nul
-  ssh-keygen -R [%IP%]:%PORT% >nul 2>nul
-  echo   Old saved key for %IP% removed
-)
-set "KEY=%USERPROFILE%\.ssh\id_ed25519"
-set "OPTS=-p %PORT% -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+if /i "%RE:~0,1%"=="y" call :forget
 
 echo.
 echo ==^> 1/4  Your SSH key
-if exist "%KEY%.pub" (
-  echo   Using your existing key
-) else (
-  if not exist "%USERPROFILE%\.ssh" mkdir "%USERPROFILE%\.ssh"
-  ssh-keygen -t ed25519 -N "" -f "%KEY%" -q
-  echo   Created a new key
-)
+call :ensurekey
 
 echo.
-echo ==^> 2/4  Letting your key log in to the VPS
+echo ==^> 2/4  Logging in to the VPS
+rem Asked first: a server set up with this script refuses root, and failed root logins count
+rem towards its fail2ban block (3 failures in 10 minutes = 1 hour).
 set "LOGIN=root"
 set "RUN=bash /root/demos-node-setup.sh"
-ssh %OPTS% -o BatchMode=yes root@%IP% true >nul 2>nul && (
-  echo   Your key already works for root@%IP%
-  goto :check
-)
-rem A server set up with this script no longer lets root log in: use its node user instead
 set "DONE_BEFORE=n"
 set /p "DONE_BEFORE=  Was this VPS already set up with the Demos setup script before? [y/N]: "
-if /i not "%DONE_BEFORE:~0,1%"=="y" goto :rootpw
-set "NUSER="
-set /p "NUSER=  Its node user (the one you log in with): "
-if "%NUSER%"=="" goto :end
-ssh %OPTS% -o BatchMode=yes %NUSER%@%IP% true >nul 2>nul || (
-  echo   Couldn't log in as %NUSER%@%IP% with your key. Check the user and SSH port ^(the setup may have changed it^).
-  goto :end
-)
-echo   Logged in as %NUSER% ^(the setup will ask for %NUSER%'s sudo password^)
-set "LOGIN=%NUSER%"
+if /i not "%DONE_BEFORE:~0,1%"=="y" goto :rootlogin
+call :asknodeuser || goto :end
 set "RUN=sudo bash ~/demos-node-setup.sh"
+echo   The setup will ask for %LOGIN%'s sudo password.
 goto :check
 
-:rootpw
+:rootlogin
+ssh %OPTS% -o BatchMode=yes root@%IP% true >nul 2>nul && goto :rootok
 echo   Enter the VPS root password ^(from your provider^). Nothing shows as you type.
 type "%KEY%.pub" | ssh %OPTS% root@%IP% "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
-ssh %OPTS% -o BatchMode=yes root@%IP% true >nul 2>nul || (
-  echo   Couldn't log in as root. Check the IP, port and password.
-  echo   If this VPS was set up with the Demos script before, root login is off: run this again and answer y to 'already set up'.
-  echo   If it says the host key changed, run this again and answer y to the 'older server' question.
-  goto :end
-)
+ssh %OPTS% -o BatchMode=yes root@%IP% true >nul 2>nul && goto :rootkeyok
+echo   Couldn't log in as root. Check the IP, port and password.
+echo   If this VPS was set up with the Demos script before, root login is off: run this again and answer y to 'already set up'.
+echo   If it says the host key changed, run this again and answer y to the 'older server' question.
+goto :end
+:rootkeyok
 echo   Key login works
+goto :check
+:rootok
+echo   Your key already works for root@%IP%
 
 :check
 rem Existing node? The setup shows it and asks: keep it, overwrite it with a fresh copy, or cancel
@@ -124,37 +129,296 @@ echo.
 if defined LOCAL goto :copylocal
 echo ==^> 3/4  The VPS downloads the latest setup script from GitHub
 rem Same commands as in demos-install.sh. The VPS checks the signature and checksum itself.
-ssh %OPTS% %LOGIN%@%IP% "R=%TOOLS_REPO%; B=%TOOLS_BRANCH%; S='%TOOLS_SIGNER%'; set -e; command -v curl >/dev/null || apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null; T=$(mktemp -d); cd $T; C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' https://api.github.com/repos/$R/commits/$B 2>/dev/null || true); [[ $C =~ ^[0-9a-f]{40}$ ]] || C=$B; U=https://raw.githubusercontent.com/$R/$C; curl -fsSL --retry 3 -o s.sh $U/demos-node-setup.sh; curl -fsSL --retry 3 -o SUMS $U/SHA256SUMS; [[ -n $S ]] || { echo '  No signing key is set in this installer. Nothing was run.'; exit 1; }; curl -fsSL --retry 3 -o SUMS.sig $U/SHA256SUMS.sig; echo demos-tools $S > as; ssh-keygen -Y verify -f as -I demos-tools -n demos-tools -s SUMS.sig < SUMS >/dev/null 2>&1 || { echo '  SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run.'; exit 1; }; echo '  Signature checked'; H=$(grep ' demos-node-setup.sh$' SUMS | cut -c1-64); [[ -n $H && $(sha256sum s.sh | cut -c1-64) == $H ]] || { echo '  CHECKSUM FAILED for demos-node-setup.sh. Nothing was run.'; exit 1; }; bash -n s.sh; install -m 700 s.sh $HOME/demos-node-setup.sh; echo '  Downloaded version '${C:0:12}' to '$HOME'/demos-node-setup.sh'; cd /; rm -rf $T" || (
-  echo   The download on the VPS failed ^(see the message above^).
-  echo   Check that the VPS can reach github.com, then run this again.
-  goto :end
-)
-goto :start
+set "FETCHFILE=demos-node-setup.sh"
+call :remotefetch && goto :start
+echo   The download on the VPS failed ^(see the message above^).
+echo   Check that the VPS can reach github.com, then run this again.
+goto :end
 
 :copylocal
 echo ==^> 3/4  Copying the setup script from this computer
-scp -P %PORT% -o StrictHostKeyChecking=accept-new -q demos-node-setup.sh %LOGIN%@%IP%:demos-node-setup.sh || (
-  echo   Copy failed. Run this again.
-  goto :end
-)
-ssh %OPTS% %LOGIN%@%IP% "sed -i 's/\r$//' ~/demos-node-setup.sh && bash -n ~/demos-node-setup.sh" || (
-  echo   The copy on the VPS is damaged. Download demos-node-setup.sh again.
-  goto :end
-)
+scp -P %PORT% -o StrictHostKeyChecking=accept-new -q demos-node-setup.sh %LOGIN%@%IP%:demos-node-setup.sh || goto :copyfail
+ssh %OPTS% %LOGIN%@%IP% "sed -i 's/\r$//' ~/demos-node-setup.sh && bash -n ~/demos-node-setup.sh" || goto :copyfail
 echo   Copied to ~/demos-node-setup.sh on the VPS
+goto :start
+:copyfail
+echo   The copy failed or arrived damaged. Run this again.
+goto :end
 
 :start
 echo.
 echo ==^> 4/4  Starting the setup on the VPS
 echo   The setup runs in a tmux session called 'demos-setup' on the VPS. If your connection
-echo   drops, it keeps running: run this installer again to get back, or run:
-echo     ssh -t -p %PORT% %LOGIN%@%IP% tmux attach -t demos-setup
-echo   If the setup changes the SSH port or turns off root login, reconnect with your node user:
-echo     ssh -t -p ^<port^> ^<user^>@%IP% sudo tmux attach -t demos-setup
+echo   drops, it keeps running: run the installer again and choose 'Reconnect'.
 pause
 ssh -t %OPTS% %LOGIN%@%IP% "command -v tmux >/dev/null || { echo Installing tmux...; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; tmux new-session -A -s demos-setup '%RUN%; echo; echo Setup finished. Type exit to close this window.; exec bash'"
 echo.
 echo   Back on your computer. Next: log in as your node user and fill in ~/node/.env and the peer list (guide steps 5-8).
+goto :end
+
+rem ============================================================== 2. check a node for updates
+:checkupd
+if not defined LOCAL goto :checkupd2
+echo   Update checks need the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:checkupd2
+call :askserver || goto :menu
+call :ensurekey
+call :asklogin || goto :menu
+echo.
+echo ==^> Checking %IP% for updates
+ssh -t %OPTS% %LOGIN%@%IP% "if command -v demos-update >/dev/null 2>&1; then sudo demos-update --check; else exit 20; fi"
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" goto :upd0
+if "%RC%"=="10" goto :upd10
+if "%RC%"=="20" goto :upd20
+echo   The check didn't finish ^(see the message above^).
+goto :menu
+:upd0
+echo   No tool updates waiting.
+goto :menu
+:upd10
+set "ANS=y"
+set /p "ANS=  Install the tool updates now? The node keeps running. [Y/n]: "
+if /i "%ANS:~0,1%"=="n" goto :menu
+ssh -t %OPTS% %LOGIN%@%IP% "sudo demos-update"
+goto :menu
+:upd20
+echo   ! This server doesn't have demos-update yet ^(it was set up before tool updates existed^).
+set "ANS=y"
+set /p "ANS=  Install it now? It brings the latest tools and keeps them up to date daily. [Y/n]: "
+if /i "%ANS:~0,1%"=="n" goto :menu
+ssh -t %OPTS% %LOGIN%@%IP% "curl -fsSL %RAW%/demos-update | sudo bash -s -- --install"
+goto :menu
+
+rem ============================================================= 3. reconnect to a setup
+:reconnect
+call :askserver || goto :menu
+call :ensurekey
+call :asklogin || goto :menu
+ssh -t %OPTS% %LOGIN%@%IP% "tmux has-session -t demos-setup 2>/dev/null && exec tmux attach -t demos-setup; if [ $(id -u) != 0 ]; then sudo tmux has-session -t demos-setup 2>/dev/null && exec sudo tmux attach -t demos-setup; fi; echo '  No setup is running on this server.'"
+goto :menu
+
+rem ===================================================== 4 and 6. Telegram alerts, security
+:telegram
+set "ADDON=telegram"
+goto :addon
+:harden
+set "ADDON=harden"
+:addon
+if not defined LOCAL goto :addon2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:addon2
+call :askserver || goto :menu
+call :ensurekey
+call :asklogin || goto :menu
+echo.
+echo ==^> Getting the helper on the VPS
+set "FETCHFILE=demos-addons"
+call :remotefetch || goto :addonfail
+ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons %ADDON%"
+goto :menu
+:addonfail
+echo   The download on the VPS failed ^(see the message above^).
+goto :menu
+
+rem ====================================================================== 5. add a VPS to the fleet
+:addfleet
+if not defined LOCAL goto :addfleet2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:addfleet2
+set "FDIR=%USERPROFILE%\demos-fleet"
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FDIR%" mkdir "%FDIR%"
+echo.
+echo ==^> Your fleet: %FCONF%
+if exist "%FCONF%" goto :fleethave
+set "DEFUSER=demos"
+set /p "DEFUSER=  Node user on your VPSs (the same on all of them) [demos]: "
+> "%FCONF%" echo # demos-fleet settings. Keep this file private (it can hold your Telegram token).
+>>"%FCONF%" echo # [fleet] = settings shared by all nodes. Each [name] section below is one node;
+>>"%FCONF%" echo # a node section can override any shared setting (for example ssh_port).
+>>"%FCONF%" echo.
+>>"%FCONF%" echo [fleet]
+>>"%FCONF%" echo node_user = %DEFUSER%
+>>"%FCONF%" echo ssh_port = 22
+>>"%FCONF%" echo branch =
+>>"%FCONF%" echo commit =
+>>"%FCONF%" echo open_omni = yes
+>>"%FCONF%" echo node_port = 53550
+>>"%FCONF%" echo copy_root_key = yes
+>>"%FCONF%" echo harden_ssh = yes
+>>"%FCONF%" echo telegram_bot_token =
+>>"%FCONF%" echo telegram_chat_id =
+>>"%FCONF%" echo ssh_key =
+>>"%FCONF%" echo deploy_user = root
+>>"%FCONF%" echo deploy_port = 22
+echo   Created %FCONF%
+:fleethave
+set "DEFUSER="
+for /f "usebackq tokens=1,* delims==" %%a in ("%FCONF%") do call :fleetdef "%%a" "%%b"
+if not defined DEFUSER set "DEFUSER=demos"
+set "FNAME="
+set /p "FNAME=  Name for this node (for example demos-04): "
+if "%FNAME%"=="" goto :menu
+echo %FNAME%| findstr /r "^[A-Za-z0-9][A-Za-z0-9_-]*$" >nul || goto :badfname
+findstr /l /x /c:"[%FNAME%]" "%FCONF%" >nul && goto :dupfname
+call :askserver || goto :menu
+set "FUSER=%DEFUSER%"
+set /p "FUSER=  Its node user [%DEFUSER%]: "
+set "FMAIN=n"
+set /p "FMAIN=  Is it a beta mainnet node (port 54550)? [y/N]: "
+>>"%FCONF%" echo.
+>>"%FCONF%" echo [%FNAME%]
+>>"%FCONF%" echo ip = %IP%
+if /i not "%FUSER%"=="%DEFUSER%" >>"%FCONF%" echo node_user = %FUSER%
+if not "%PORT%"=="22" >>"%FCONF%" echo ssh_port = %PORT%
+if /i "%FMAIN:~0,1%"=="y" >>"%FCONF%" echo node_port = 54550
+echo   Added %FNAME% ^(%IP%^) to %FCONF%
+call :fetchlocal demos-fleet.py "%FDIR%\demos-fleet.py" && echo   demos-fleet.py is in %FDIR%
+ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul && echo   Your key logs in as %FUSER%@%IP%
+ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul || echo   ! Your key doesn't log in as %FUSER%@%IP% yet. Set the server up first ^(option 1^).
+echo.
+echo   The launcher updates every node in this file when you publish a new version.
+echo   The fleet tool ^(needs Python 3^) works from that folder too, for example:
+echo       cd /d "%FDIR%" ^&^& py demos-fleet.py status
+goto :menu
+:badfname
+echo   Use letters, digits, - or _ for the name.
+goto :menu
+:dupfname
+echo   There's already a node called %FNAME% in %FCONF%.
+goto :menu
+
+rem ========================================================================= 7. beta mainnet
+:mainnet
+echo   Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce
+echo   when it is, and this option will then move your node over.
+goto :menu
+
+rem ========================================================================= subroutines
+:asklogin
+rem Options 2-6: log in as root or the node user; adds your key with a password if needed
+echo   Servers set up with the Demos setup script don't allow root: use your node user there.
+set "LOGIN=root"
+set /p "LOGIN=  Log in as [root]: "
+ssh %OPTS% -o BatchMode=yes %LOGIN%@%IP% true >nul 2>nul && goto :loginok
+echo   ! Your key doesn't log in as %LOGIN% yet. Enter %LOGIN%'s password once to add it ^(nothing shows^).
+echo   ! Careful: 3 wrong passwords in 10 minutes can block your IP for an hour.
+type "%KEY%.pub" | ssh %OPTS% %LOGIN%@%IP% "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+ssh %OPTS% -o BatchMode=yes %LOGIN%@%IP% true >nul 2>nul && goto :loginok
+echo   Couldn't log in as %LOGIN%. Check the IP, port, user and password.
+echo   A connection that times out can mean the server blocked your IP for an hour after failed logins.
+exit /b 1
+:loginok
+echo   Logged in as %LOGIN%
+if /i not "%LOGIN%"=="root" echo   You may be asked for %LOGIN%'s sudo password on the server.
+exit /b 0
+
+:remotefetch
+rem The VPS downloads FETCHFILE from GitHub to ~/FETCHFILE and checks the signature and checksum itself.
+rem Same commands as in demos-install.sh.
+ssh %OPTS% %LOGIN%@%IP% "R=%TOOLS_REPO%; B=%TOOLS_BRANCH%; S='%TOOLS_SIGNER%'; F=%FETCHFILE%; set -e; command -v curl >/dev/null || apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null; T=$(mktemp -d); cd $T; C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' https://api.github.com/repos/$R/commits/$B 2>/dev/null || true); [[ $C =~ ^[0-9a-f]{40}$ ]] || C=$B; U=https://raw.githubusercontent.com/$R/$C; curl -fsSL --retry 3 -o s.sh $U/$F; curl -fsSL --retry 3 -o SUMS $U/SHA256SUMS; [[ -n $S ]] || { echo '  No signing key is set in this installer. Nothing was run.'; exit 1; }; curl -fsSL --retry 3 -o SUMS.sig $U/SHA256SUMS.sig; echo demos-tools $S > as; ssh-keygen -Y verify -f as -I demos-tools -n demos-tools -s SUMS.sig < SUMS >/dev/null 2>&1 || { echo '  SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run.'; exit 1; }; echo '  Signature checked'; H=$(awk -v f=$F '$2==f{print $1; exit}' SUMS); [[ -n $H && $(sha256sum s.sh | cut -c1-64) == $H ]] || { echo '  CHECKSUM FAILED. Nothing was run.'; exit 1; }; bash -n s.sh; install -m 700 s.sh $HOME/$F; echo '  Downloaded version '${C:0:12}' to '$HOME/$F; cd /; rm -rf $T"
+exit /b %ERRORLEVEL%
+
+:fetchlocal
+rem Download %1 from GitHub to %2 on this computer, checked against the signature
+set "FL=%TEMP%\demos-fetch"
+if not exist "%FL%" mkdir "%FL%"
+curl -fsSL --retry 3 -o "%FL%\SHA256SUMS" %RAW%/SHA256SUMS || exit /b 1
+curl -fsSL --retry 3 -o "%FL%\SHA256SUMS.sig" %RAW%/SHA256SUMS.sig || exit /b 1
+curl -fsSL --retry 3 -o "%FL%\%~1" %RAW%/%~1 || exit /b 1
+<nul set /p "=demos-tools %TOOLS_SIGNER%" > "%FL%\allowed"
+ssh-keygen -Y verify -f "%FL%\allowed" -I demos-tools -n demos-tools -s "%FL%\SHA256SUMS.sig" < "%FL%\SHA256SUMS" >nul 2>nul || goto :fetchbad
+set "WANT="
+for /f "usebackq tokens=1" %%a in (`findstr /e /c:"  %~1" "%FL%\SHA256SUMS"`) do set "WANT=%%a"
+set "HAVE="
+for /f "usebackq skip=1 delims=" %%h in (`certutil -hashfile "%FL%\%~1" SHA256`) do if not defined HAVE set "HAVE=%%h"
+if not defined WANT goto :fetchbad
+if not defined HAVE goto :fetchbad
+set "HAVE=%HAVE: =%"
+if /i not "%WANT%"=="%HAVE%" goto :fetchbad
+copy /y "%FL%\%~1" "%~2" >nul
+exit /b 0
+:fetchbad
+echo   ! The signature or checksum of %~1 didn't match, so it wasn't saved.
+exit /b 1
+
+:fleetdef
+rem Reads node_user from the [fleet] section (the first node_user line in the file)
+if defined DEFUSER exit /b 0
+set "FK=%~1"
+set "FV=%~2"
+set "FK=%FK: =%"
+if /i not "%FK%"=="node_user" exit /b 0
+for /f "tokens=* delims= " %%v in ("%FV%") do set "DEFUSER=%%v"
+exit /b 0
+
+
+:askserver
+set "IP="
+set /p "IP=  VPS IP address: "
+if "%IP%"=="" exit /b 1
+echo %IP%| findstr /r "^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul || goto :badip
+set "PORT=22"
+set /p "PORT=  SSH port [22]: "
+set "OPTS=-p %PORT% -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+exit /b 0
+:badip
+echo   That doesn't look like an IP address ^(example: 123.45.67.89^).
+exit /b 1
+
+:forget
+ssh-keygen -R %IP% >nul 2>nul
+ssh-keygen -R [%IP%]:%PORT% >nul 2>nul
+echo   Old saved key for %IP% removed
+exit /b 0
+
+:ensurekey
+if exist "%KEY%.pub" goto :keyok
+if not exist "%USERPROFILE%\.ssh" mkdir "%USERPROFILE%\.ssh"
+ssh-keygen -t ed25519 -N "" -f "%KEY%" -q
+echo   Created a new SSH key
+exit /b 0
+:keyok
+echo   Using your SSH key
+exit /b 0
+
+:asknodeuser
+set "NUSER="
+set /p "NUSER=  Its node user (the one you log in with): "
+if "%NUSER%"=="" exit /b 1
+ssh %OPTS% -o BatchMode=yes %NUSER%@%IP% true >nul 2>nul && goto :nuserok
+echo   Couldn't log in as %NUSER%@%IP% with your key. Check the user and SSH port.
+echo   A connection that times out can mean the server blocked your IP for an hour after failed logins.
+exit /b 1
+:nuserok
+echo   Logged in as %NUSER%
+set "LOGIN=%NUSER%"
+exit /b 0
+
+:checkself
+rem Started from a downloaded copy? Say so if GitHub has a newer installer.
+if defined LOCAL exit /b 0
+set "SUMSFILE=%TEMP%\demos-sums.txt"
+curl -fsSL --max-time 10 -o "%SUMSFILE%" %RAW%/SHA256SUMS >nul 2>nul || exit /b 0
+set "WANT="
+for /f "usebackq tokens=1" %%a in (`findstr /e /c:"  demos-install.bat" "%SUMSFILE%"`) do set "WANT=%%a"
+set "HAVE="
+for /f "usebackq skip=1 delims=" %%h in (`certutil -hashfile "%SELF%" SHA256`) do if not defined HAVE set "HAVE=%%h"
+if not defined WANT exit /b 0
+if not defined HAVE exit /b 0
+set "HAVE=%HAVE: =%"
+if /i "%WANT%"=="%HAVE%" exit /b 0
+echo   ! A newer installer is available. Use the Demos Network Node Launcher app, or run:
+echo       curl -fsSLo "%%TEMP%%\demos-install.bat" %RAW%/demos-install.bat ^&^& "%%TEMP%%\demos-install.bat"
+exit /b 0
+
+:nossh
+echo.
+echo   The ssh command is missing. Install it: Settings ^> Apps ^> Optional features ^> OpenSSH Client.
 
 :end
 echo.
