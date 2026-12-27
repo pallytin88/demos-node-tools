@@ -212,6 +212,61 @@ EOF
 # ------------------------------------------------------------------- 2. check a node for updates
 check_updates() {
   [[ -z "$LOCAL" ]] || die "Update checks need the GitHub repository (this copy runs in --local mode)."
+  local conf="$HOME/demos-fleet/fleet.conf" nodes=""
+  [[ -f "$conf" ]] && nodes=$(fleet_nodes "$conf")
+  if [[ -n "$nodes" ]]; then
+    echo "    a) All $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet"
+    echo "    o) One node, by its IP"
+    local which; read -rp "  Check which? [a]: " which
+    if [[ "${which:-a}" != [oO]* ]]; then check_fleet "$nodes"; return 0; fi
+  fi
+  check_one_node
+}
+
+# Check every fleet node (no passwords: the nodes allow "demos-update --check" and "--quiet"),
+# then offer to install the waiting tool updates
+check_fleet() {
+  local nodes="$1" name ip user port rc waiting="" needpw="" none="" unreach="" serial
+  say "Checking your fleet for updates"
+  while read -r name ip user port; do
+    printf '\n  \033[1m%s\033[0m (%s)\n' "$name" "$ip"
+    rc=0
+    ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
+      'U=/usr/local/sbin/demos-update; [ -x $U ] || exit 20; sudo -n $U --check' 2>&1 | sed 's/^/  /' || rc=${PIPESTATUS[0]}
+    case "$rc" in
+      0)   ;;
+      10)  waiting="$waiting$name $ip $user $port"$'\n' ;;
+      20)  warn "No demos-update on this node yet: check it with 'One node' to install it."; none="$none $name" ;;
+      255) warn "Couldn't log in as $user (offline, wrong user or port, or your IP is blocked)."; unreach="$unreach $name" ;;
+      *)   warn "Couldn't check without a password yet (it stops asking after the node's next daily check)."; needpw="$needpw $name" ;;
+    esac
+  done <<< "$nodes"
+  echo
+  if [[ -z "$waiting" ]]; then
+    ok "No tool updates waiting on the nodes that could be checked."
+  else
+    local count; count=$(printf '%s' "$waiting" | grep -c .)
+    if yes_no "Install the tool updates on $count node(s) now? The nodes keep running. [Y/n]:" y; then
+      serial=$(curl -fsSL --max-time 10 "$RAW/SHA256SUMS" 2>/dev/null | sed -n 's/^# serial \([0-9][0-9]*\).*/\1/p' | head -n1 || true)
+      local state="$HOME/demos-fleet/.rollout"
+      while read -r name ip user port; do
+        [[ -n "$name" ]] || continue
+        if ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 "$user@$ip" 'sudo -n /usr/local/sbin/demos-update --quiet' >/dev/null 2>&1; then
+          ok "$name: updated"
+          if [[ -n "$serial" ]]; then
+            { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state"
+          fi
+        else
+          warn "$name: the update didn't finish. Check it with 'One node'."
+        fi
+      done <<< "$waiting"
+    fi
+  fi
+  [[ -n "$needpw$none$unreach" ]] && echo "  Not checked:$needpw$none$unreach"
+  return 0
+}
+
+check_one_node() {
   ask_server
   ensure_key
   ask_login
@@ -366,10 +421,10 @@ fleet_auto_update() {
       UPDATED)   ok "$name ($ip): up to date"
                  { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
       NEEDPW)    warn "$name ($ip): asks for a password. It stops asking after its next daily check;"
-                 echo "      or update it now with 'Check a node for updates'."; failed=1 ;;
-      NOUPDATER) warn "$name ($ip): has no demos-update yet. Choose 'Check a node for updates' for it once."; failed=1 ;;
+                 echo "      or update it now with 'Check for updates'."; failed=1 ;;
+      NOUPDATER) warn "$name ($ip): has no demos-update yet. Choose 'Check for updates', then 'One node', for it once."; failed=1 ;;
       UNREACHABLE) warn "$name ($ip): couldn't log in as $user (offline, wrong user or port, or your IP is blocked)."; failed=1 ;;
-      *)         warn "$name ($ip): the update didn't finish. Check it with 'Check a node for updates'."; failed=1 ;;
+      *)         warn "$name ($ip): the update didn't finish. Check it with 'Check for updates'."; failed=1 ;;
     esac
   done <<< "$todo"
   if (( failed == 0 )); then ok "Fleet updated"
@@ -386,7 +441,7 @@ while :; do
   echo
   echo "  What would you like to do?"
   echo "    1) Set up a node (a new VPS, or run the setup again on one)"
-  echo "    2) Check a node for updates"
+  echo "    2) Check for updates (your whole fleet, or one node)"
   echo "    3) Reconnect to a setup that's running"
   echo "    4) Add Telegram alerts"
   echo "    5) Add a VPS to my fleet"

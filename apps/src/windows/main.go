@@ -272,16 +272,16 @@ func fleetAutoUpdate(sums string) {
 			fmt.Printf("  OK %s (%s): up to date\n", n.name, n.ip)
 			state[n.name] = serial
 		case "NEEDPW":
-			fmt.Printf("  !  %s (%s): asks for a password. It stops asking after its next daily check;\n      or update it now with 'Check a node for updates'.\n", n.name, n.ip)
+			fmt.Printf("  !  %s (%s): asks for a password. It stops asking after its next daily check;\n      or update it now with 'Check for updates'.\n", n.name, n.ip)
 			failed = true
 		case "NOUPDATER":
-			fmt.Printf("  !  %s (%s): has no demos-update yet. Choose 'Check a node for updates' for it once.\n", n.name, n.ip)
+			fmt.Printf("  !  %s (%s): has no demos-update yet. Choose 'Check for updates', then 'One node', for it once.\n", n.name, n.ip)
 			failed = true
 		case "UNREACHABLE":
 			fmt.Printf("  !  %s (%s): couldn't log in as %s (offline, wrong user or port, or your IP is blocked).\n", n.name, n.ip, n.user)
 			failed = true
 		default:
-			fmt.Printf("  !  %s (%s): the update didn't finish. Check it with 'Check a node for updates'.\n", n.name, n.ip)
+			fmt.Printf("  !  %s (%s): the update didn't finish. Check it with 'Check for updates'.\n", n.name, n.ip)
 			failed = true
 		}
 	}
