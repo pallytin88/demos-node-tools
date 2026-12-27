@@ -2712,6 +2712,16 @@ fi
 # ----------------------------------------------------------------------------- 15. ssh hardening
 info "15/15  SSH hardening"
 SSH_HARDENED="no"
+if [[ -s "$AUTH_KEYS" ]]; then
+  printf '\n\033[1;31m  !! WARNING: THIS TURNS OFF PASSWORD LOGIN OVER SSH !!\033[0m\n'
+  printf '\033[1;33m'
+  echo "  After this, only a computer that has your SSH key can log in to this server."
+  echo "  If that computer is lost, broken or replaced and you have no copy of the key, you are"
+  echo "  LOCKED OUT of SSH. The way back in is your VPS provider's web console, with your password."
+  echo "  BACK UP NOW, on your own computer, both files: id_ed25519 and id_ed25519.pub"
+  echo "  (Mac/Linux: ~/.ssh/   Windows: %USERPROFILE%\\.ssh\\)"
+  printf '\033[0m\n'
+fi
 if [[ ! -s "$AUTH_KEYS" ]]; then
   warn "Skipped: $NODE_USER has no SSH key. Add one (ssh-copy-id), test the login, then re-run this script."
 elif ! preset_yes "$HARDEN_SSH" "Disable root login and password logins, allow only $NODE_USER with its key, port $SSH_PORT?"; then
