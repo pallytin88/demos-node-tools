@@ -1,4 +1,4 @@
-# serial 1798344800 (2026-12-27 04:13 UTC)  github.com/pallytin88/demos-node-tools
+# serial 1798345227 (2026-12-27 04:20 UTC)  github.com/pallytin88/demos-node-tools
 6c6446f20f0decfb65d91d24a54c4f0083b01a80153e3db3b2025fa9b8f33a59  demos-node-setup.sh
 e940a05b53f780c6080c4e90672fa3c2ccdbf85ed2cfa9f9f0a983c7e2dd0265  demos-update
 48aff40f742e707e210ca7b838843f60aaa633b98aa2c4c5b359f41ce51dbb2c  demos-addons
@@ -12,3 +12,5 @@ ba2df9d56eb616afbbe4bcb9566553e5d1efe496bcffdd92a6df172f99379ca2  mainnet_peerli
 748411b65f12b3bed511bcc2f1b4b9c58eeaf4f216bb3b2a3cfae91bb4511754  mainnet-status
 248917a4b0aff91e80beb562b2863d1fc2681c17f9a8cd58ce966224a6941343  demos-fleet.py
 be7691857c3610ea568a7a9f71c68ece2460be1aa5c9d2345d117415ba3d5448  demos-install.bat
+9fe45ca2ad9f72a0436efd69719802fbf649fc5ef37780c3f61e33ed39ece5e2  apps/demos-node-launcher
+33089788f28cd166f3b93b60581647cfa79a69d5436083e16e947296405f6278  apps/Demos-Network-Node-Launcher-Windows.exe
