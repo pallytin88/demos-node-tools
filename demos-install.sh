@@ -44,8 +44,7 @@ check_self() {
   local want
   want=$(curl -fsSL --max-time 10 "$RAW/SHA256SUMS" 2>/dev/null | awk '$2=="demos-install.sh"{print $1; exit}') || return 0
   if [[ -n "$want" && "$want" != "$(sha256 "${BASH_SOURCE[0]}")" ]]; then
-    warn "A newer installer is available. Use the Demos Network Node Launcher app, or run:"
-    echo "      bash <(curl -fsSL $RAW/demos-install.sh)"
+    warn "A newer installer is available. Open the Demos Network Node Launcher app, or run your install command again."
   fi
 }
 

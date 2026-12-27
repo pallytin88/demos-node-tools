@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,8 +55,8 @@ func fail(format string, a ...any) {
 	os.Exit(1)
 }
 
-func get(url string, accept string) ([]byte, error) {
-	req, err := http.NewRequest("GET", url, nil)
+func get(address string, accept string) ([]byte, error) {
+	req, err := http.NewRequest("GET", address, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +75,13 @@ func get(url string, accept string) ([]byte, error) {
 			}
 			last = fmt.Errorf("HTTP %d", resp.StatusCode)
 		} else {
-			last = err
+			// Go's error text includes the full address: keep only the cause
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				last = ue.Err
+			} else {
+				last = err
+			}
 		}
 		time.Sleep(2 * time.Second)
 	}

@@ -422,7 +422,7 @@ elif [[ -z "$AUTO_UPDATE" ]]; then
   if [[ -n "$CONFIG_FILE" ]]; then AUTO_UPDATE=yes
   else
     echo "  demos-update keeps demos-switch, demos-mainnet, the monitor and the mainnet settings up to date"
-    echo "  from github.com/$TOOLS_REPO (signed; it never restarts or changes the node)."
+    echo "  from signed releases (it never restarts or changes the node)."
     reply="$(ask "Install tool updates automatically once a day? (yes/no)" "yes")"
     if [[ "${reply,,}" == n* ]]; then AUTO_UPDATE=no; else AUTO_UPDATE=yes; fi
   fi
@@ -480,7 +480,7 @@ cat <<EOF
   Peer ports     : $NODE_PORT$([[ $OPEN_OMNI == yes ]] && echo ", $OMNI_PORT (OmniProtocol), $GOSSIP_PORT (gossip)")
   Telegram alerts: $([[ -n "$TG_TOKEN" ]] && echo "yes" || echo "not now (add later in ~/.demos-monitor.env)")
   Cross-checks   : ${REFERENCE_URLS:-none}
-  Tool updates   : $(if [[ $TOOLS_SET == no ]]; then echo "by hand (no GitHub repository set)"; elif [[ $AUTO_UPDATE == yes ]]; then echo "automatic, daily (github.com/$TOOLS_REPO)"; else echo "by hand: sudo demos-update"; fi)
+  Tool updates   : $(if [[ $TOOLS_SET == no ]]; then echo "by hand (no GitHub repository set)"; elif [[ $AUTO_UPDATE == yes ]]; then echo "automatic, daily"; else echo "by hand: sudo demos-update"; fi)
   Log file       : $LOG_FILE
 EOF
 preset_yes "$ASSUME_YES" "Start the setup?" || exit 0
@@ -2345,8 +2345,8 @@ NOTIFY_ENV=$MON_CFG
 EOF
   chmod 644 /etc/demos-update.conf
   # Brings the mainnet settings and anything newer than this script; never fatal for the setup
-  if /usr/local/sbin/demos-update --quiet; then ok "Helper tools are up to date (github.com/$TOOLS_REPO)"
-  else warn "Couldn't check GitHub for tool updates now; it will try again later (sudo demos-update)"; fi
+  if /usr/local/sbin/demos-update --quiet; then ok "Helper tools are up to date"
+  else warn "Couldn't check for tool updates now; it will try again later (sudo demos-update)"; fi
   if [[ $AUTO_UPDATE == yes ]]; then /usr/local/sbin/demos-update --auto on || warn "Couldn't turn on automatic updates"
   else systemctl disable --now demos-update.timer >/dev/null 2>&1 || true; ok "Tool updates by hand: sudo demos-update"; fi
 else

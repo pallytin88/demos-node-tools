@@ -677,8 +677,7 @@ if not defined WANT exit /b 0
 if not defined HAVE exit /b 0
 set "HAVE=%HAVE: =%"
 if /i "%WANT%"=="%HAVE%" exit /b 0
-echo   ! A newer installer is available. Use the Demos Network Node Launcher app, or run:
-echo       curl -fsSLo "%%TEMP%%\demos-install.bat" %RAW%/demos-install.bat ^&^& "%%TEMP%%\demos-install.bat"
+echo   ! A newer installer is available. Open the Demos Network Node Launcher app, or run your install command again.
 exit /b 0
 
 :nossh
