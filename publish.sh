@@ -132,10 +132,23 @@ if [[ -d apps ]]; then
 fi
 ok "All scripts checked"
 
+# The launcher apps update themselves from these: signed like everything else, stored byte for byte
+APPS=()
+if [[ -d apps ]]; then
+  APPS=(apps/demos-node-launcher apps/Demos-Network-Node-Launcher-Windows.exe)
+  for f in "${APPS[@]}"; do
+    [[ -f "$f" ]] || die "$f is missing: run  bash apps/src/build-apps.sh"
+    grep -qaF "$SIGNER" "$f" && grep -qaF "$REPO" "$f" \
+      || die "$f was built for another repository or key (users' apps would stop working): run  bash apps/src/build-apps.sh"
+  done
+  cmp -s apps/demos-node-launcher <(sed "s|@REPO@|$REPO|g; s|@BRANCH@|$BRANCH|g; s|@SIGNER@|$SIGNER|g" apps/src/launch.sh.in) \
+    || die "apps/demos-node-launcher is out of date: run  bash apps/src/build-apps.sh"
+fi
+
 # ---- 4. SHA256SUMS + signature
 {
   echo "# serial $(date +%s) ($(date -u '+%Y-%m-%d %H:%M UTC'))  github.com/$REPO"
-  for f in "${TOOLS[@]}" "$BAT"; do echo "$(sha "$f")  $f"; done
+  for f in "${TOOLS[@]}" "$BAT" ${APPS[@]+"${APPS[@]}"}; do echo "$(sha "$f")  $f"; done
 } > SHA256SUMS
 rm -f SHA256SUMS.sig
 ssh-keygen -Y sign -q -f "$KEY" -n demos-tools SHA256SUMS || die "Signing failed (ssh-keygen -Y needs OpenSSH 8.1 or newer)."

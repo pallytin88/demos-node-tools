@@ -20,6 +20,7 @@ rm -rf build && mkdir -p build
 fill() { sed "s|@REPO@|$REPO|g; s|@BRANCH@|$BRANCH|g; s|@SIGNER@|$SIGNER|g" "$1"; }
 fill launch.sh.in > build/demos-node-launcher
 bash -n build/demos-node-launcher
+cp build/demos-node-launcher "$OUT/demos-node-launcher"   # the Mac and Linux apps update themselves from this
 
 # ---- Windows: Go launcher with icon
 if command -v go-winres >/dev/null 2>&1 || [[ -x "$(go env GOPATH 2>/dev/null)/bin/go-winres" ]]; then
@@ -59,7 +60,7 @@ else
   echo "  (no go-winres or windres found: building the .exe without an icon)"
 fi
 (cd windows && [[ -f go.mod ]] || go mod init demos-node-launcher >/dev/null 2>&1)
-(cd windows && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+(cd windows && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
    -ldflags "-s -w -X main.repo=$REPO -X main.branch=$BRANCH -X 'main.signer=$SIGNER'" \
    -o "../$OUT/Demos-Network-Node-Launcher-Windows.exe" .)
 ok "apps/Demos-Network-Node-Launcher-Windows.exe"
@@ -145,4 +146,4 @@ EOF
 chmod 755 "$OUT/install-linux-launcher.sh"
 bash -n "$OUT/install-linux-launcher.sh"
 ok "apps/install-linux-launcher.sh"
-rm -rf build windows/rsrc_windows_amd64.syso
+rm -rf build windows/rsrc_windows_*.syso
