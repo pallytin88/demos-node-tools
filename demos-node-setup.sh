@@ -1154,6 +1154,30 @@ if [[ "$ROLLBACK" == "yes" ]]; then
   read -r TARGET RESTORE_FROM < "$LAST_FILE"
   [[ -d "$RESTORE_FROM" ]] || die "Backup folder $RESTORE_FROM is missing."
 fi
+
+# The move to beta mainnet keeps the old node's folder whole: rolling back swaps the folders
+if [[ -n "$RESTORE_FROM" && -f "$RESTORE_FROM/old-folder" ]]; then
+  OLD="$(cat "$RESTORE_FROM/old-folder")"
+  [[ -d "$OLD" ]] || die "The old node folder $OLD is missing."
+  if node_running || docker ps --format '{{.Names}}' | grep -q '^demos-node_5455'; then
+    die "The node is still running. Stop it first (Ctrl+C in its byobu window), then run this again."
+  fi
+  KEPT="$HOME/node-mainnet-$(date +%Y%m%d-%H%M%S)"
+  echo "  This puts your old node back in $NODE_DIR and keeps the mainnet copy in $KEPT."
+  echo "  If this node holds a validator seat, unstake and exit it first."
+  if [[ "$YES" != "yes" ]]; then
+    read -r -p "  Continue? [y/N]: " a
+    [[ "${a,,}" == y || "${a,,}" == yes ]] || { echo "  Cancelled."; exit 0; }
+  fi
+  cd "$HOME"
+  mv "$NODE_DIR" "$KEPT"
+  mv "$OLD" "$NODE_DIR"
+  [[ -f "$RESTORE_FROM/.demos-monitor.env" ]] && cp -p "$RESTORE_FROM/.demos-monitor.env" "$HOME/.demos-monitor.env"
+  [[ -f "$HOME/start-mainnet.sh" ]] && mv "$HOME/start-mainnet.sh" "$RESTORE_FROM/"
+  mv "$LAST_FILE" "$LAST_FILE.done"
+  ok "Old node is back in $NODE_DIR. Start it the way you did before (for example ~/start-node.sh)."
+  exit 0
+fi
 [[ -n "$TARGET" ]] || usage 1
 [[ "$TARGET" =~ ^[A-Za-z0-9._/-]+$ ]] || die "That doesn't look like a branch name or commit ID: $TARGET"
 [[ -z "$PEERLIST" || -s "$PEERLIST" ]] || die "Peer list file $PEERLIST is missing or empty."
@@ -1318,6 +1342,9 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
 # Docker, built from the mainbeta branch:  ./run --docker --port 54550  (Demos team, Dec 2026).
 # It:
+# A node that ran another network is never switched in place (Demos team): its folder is kept as
+# ~/node-before-mainnet-<date>, mainbeta is installed fresh in ~/node, and only the node key moves.
+#
 #   1. backs up .env, peer list and identity        5. puts your identity and peer list in place
 #   2. checks out the release (branch or signed tag) 6. lets Docker publish the peer ports and
 #   3. checks the genesis files against the            opens them in UFW and demos-guard (sudo)
@@ -1676,11 +1703,45 @@ HOSTPART="$(sed -E 's#^(https?://[^:/]+).*#\1#' <<< "$OLD_URL")"
   || die "EXPOSED_URL in ~/node/.env must be your public address (e.g. http://123.456.789.10:53550); found '$OLD_URL'."
 NEW_URL="$HOSTPART:$NODE_PORT"
 
+# ----------------------------------------------------------------------------- an old network's data?
+ON_MAINNET=no
+cur="$(sed -n 's/^EXPECTED_GENESIS_HASH=//p' .env 2>/dev/null | tail -n1 | tr -d "\"' \r")"
+[[ -n "$cur" && "$(strip0x "$cur")" == "$(strip0x "$EXPECTED_GENESIS_HASH")" ]] && ON_MAINNET=yes
+VOLS="$(docker volume ls -q | grep -E '^demos_(pgdata|node_state)(_[0-9]+)?$' || true)"
+NEW_FOLDER=no
+if [[ "$ON_MAINNET" == no ]]; then
+  # A Docker node on the same port uses the same volume names as beta mainnet
+  if grep -qE "^demos_(pgdata|node_state)_$NODE_PORT\$" <<< "$VOLS"; then
+    die "Docker already holds data of a node on port $NODE_PORT, which beta mainnet would reuse. Nothing was changed. Ask the Demos team before going on (don't delete it: it may hold your node key)."
+  fi
+  if [[ -n "$VOLS" ]] || compgen -G 'postgres_*/data_*' >/dev/null || compgen -G 'logs*' >/dev/null || [[ -e data/chain.db ]]; then
+    NEW_FOLDER=yes
+  fi
+fi
+
+# A Docker node can hold its key only inside Docker: find it, so the address stays the same
+VOL_ID=""
+if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" ]]; then
+  for v in $(grep '^demos_node_state' <<< "$VOLS" || true); do
+    id="$(docker run --rm -v "$v:/state:ro" alpine sh -c '[ ! -f /state/.demos_identity ] || cat /state/.demos_identity')" \
+      || die "Couldn't read the node key in Docker volume $v. Nothing was changed."
+    id="$(xargs <<< "$id")"
+    [[ -n "$id" ]] || continue
+    [[ -z "$VOL_ID" || "$VOL_ID" == "$id" ]] || die "Docker holds two different node keys. Nothing was changed. Set IDENTITY_FILE in $CONF to the one to use."
+    VOL_ID="$id"
+  done
+  if [[ -n "$VOL_ID" && -s .demos_identity && "$(xargs < .demos_identity)" != "$VOL_ID" ]]; then
+    die "The node key in ~/node differs from the one Docker holds. Nothing was changed. Set IDENTITY_FILE in $CONF to the one to use."
+  fi
+fi
+
 # ----------------------------------------------------------------------------- nothing may be running
 running=""
 ss -ltn 2>/dev/null | grep -qE '[:.]53550[[:space:]]' && running="the testnet node (port 53550)"
 pgrep -u "$(id -u)" -f "bun.*src/index" >/dev/null 2>&1 && running="the testnet node"
 docker ps --format '{{.Names}}' | grep -qx "demos-node_$NODE_PORT" && running="the mainnet node (demos-node_$NODE_PORT)"
+[[ "$ON_MAINNET" == no && -n "$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$NODE_DIR")" ]] \
+  && running="the old node's Docker containers (stop them with: cd ~/node && ./run --docker down)"
 if [[ -n "$running" && "$CHECK_ONLY" != yes ]]; then
   die "$running is running. Stop it first (Ctrl+C once in its byobu window, and wait), then run this again."
 fi
@@ -1690,6 +1751,7 @@ echo "  Release:     ${RELEASE_BRANCH:+branch $RELEASE_BRANCH}${RELEASE_TAG:+tag
 echo "  Node:        Docker, ./run --docker --port $NODE_PORT  (peer ports $NODE_PORT, $OMNI_P, $GOSSIP_P)"
 echo "  EXPOSED_URL: $NEW_URL"
 echo "  Identity:    ${IDENTITY_FILE:-keep current}    Peers: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$PEERLIST_FILE")"
+[[ "$NEW_FOLDER" == yes ]] && echo "  Old node:    kept aside untouched; mainbeta is installed fresh in ~/node with the same node key"
 [[ "$CHECK_ONLY" == yes ]] && echo "  (--check: nothing on this server is changed)"
 if [[ "$CHECK_ONLY" != yes && -t 0 ]]; then
   yes_no "Switch this node to beta mainnet now?" || { echo "  Cancelled."; exit 0; }
@@ -1704,12 +1766,21 @@ if [[ "$CHECK_ONLY" != yes ]]; then
   shopt -s nullglob dotglob
   for f in .env demos_peerlist.json .demos_identity* "$HOME/.demos-monitor.env"; do [[ -e "$f" ]] && cp -p "$f" "$BACKUP/"; done
   shopt -u nullglob dotglob
-  echo "$FROM $BACKUP" > "$LAST_FILE"
+  [[ "$NEW_FOLDER" == yes ]] || echo "$FROM $BACKUP" > "$LAST_FILE"
   ok "Saved to $BACKUP (undo later with: demos-switch rollback)"
 fi
 
 # ----------------------------------------------------------------------------- 2. code
 info "2/7  Getting the release ($REF)"
+NEWDIR=""; OLD_ENV=".env"
+if [[ "$NEW_FOLDER" == yes && "$CHECK_ONLY" != yes ]]; then
+  ORIGIN="$(git remote get-url origin)"
+  NEWDIR="$(mktemp -d "$HOME/node.new.XXXXXX")"
+  trap 'if [[ -n "$NEWDIR" ]]; then rm -rf "$NEWDIR"; fi' EXIT
+  git clone -q "$ORIGIN" "$NEWDIR" || die "Couldn't download a fresh copy of the node. Nothing was changed."
+  chmod --reference="$NODE_DIR" "$NEWDIR"
+  cd "$NEWDIR"
+fi
 git fetch -q --tags --force origin
 if [[ -n "$RELEASE_TAG" ]]; then
   git fetch -q origin stabilisation
@@ -1757,6 +1828,30 @@ if [[ "$CHECK_ONLY" == yes ]]; then
   exit 0
 fi
 
+# The fresh copy is complete and checked: keep the old folder aside and put the new one in place
+if [[ -n "$NEWDIR" ]]; then
+  [[ -f "$NEWDIR/.env.example" ]] || die "$REF has no .env.example. Nothing was changed."
+  if [[ -z "$IDENTITY_FILE" ]]; then
+    if [[ -n "$VOL_ID" ]]; then
+      (umask 077; printf '%s\n' "$VOL_ID" > "$NEWDIR/.demos_identity")
+    elif [[ -s "$NODE_DIR/.demos_identity" ]] || (cd "$NODE_DIR" && make_identity); then
+      install -m 600 "$NODE_DIR/.demos_identity" "$NEWDIR/.demos_identity"
+    fi
+  fi
+  OLDDIR="$HOME/node-before-mainnet-$(date +%Y%m%d-%H%M%S)"
+  cd "$HOME"
+  mv "$NODE_DIR" "$OLDDIR"
+  mv "$NEWDIR" "$NODE_DIR" || { mv "$OLDDIR" "$NODE_DIR"; die "Couldn't put the new folder in place. The old node is back as it was."; }
+  NEWDIR=""
+  echo "$OLDDIR" > "$BACKUP/old-folder"
+  echo "$FROM $BACKUP" > "$LAST_FILE"
+  cd "$NODE_DIR"
+  OLD_ENV="$OLDDIR/.env"
+  IDENTITY_FILE="${IDENTITY_FILE/#"$NODE_DIR/"/"$OLDDIR/"}"
+  PEERLIST_FILE="${PEERLIST_FILE/#"$NODE_DIR/"/"$OLDDIR/"}"
+  ok "Fresh copy is in ~/node; the old node is kept in $OLDDIR"
+fi
+
 # ----------------------------------------------------------------------------- 4. .env
 info "4/7  Mainnet settings in .env"
 set_env() {
@@ -1774,7 +1869,7 @@ if [[ -f .env.example ]]; then
   for k in HELIUS_API_KEY GITHUB_TOKEN ETHERSCAN_API_KEY WHITELISTED_IPS WHITELISTED_KEYS \
            VALIDATOR_SOLANA_RPCS TWITTER_USERNAME TWITTER_PASSWORD TWITTER_EMAIL DISCORD_API_URL \
            DISCORD_BOT_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET HUMAN_PASSPORT_API_KEY HUMAN_PASSPORT_SCORER_ID; do
-    v="$( [[ -f .env ]] && sed -n "s/^$k=//p" .env | tail -n1 || true)"
+    v="$( [[ -f "$OLD_ENV" ]] && sed -n "s/^$k=//p" "$OLD_ENV" | tail -n1 || true)"
     [[ -n "$v" ]] && CARRY+=("$k=$v")
   done
   cp .env.example .env
@@ -1892,7 +1987,8 @@ fi
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
   warn "Tracked files differ from the release:"; git status --short --untracked-files=no | sed 's/^/      /'
 fi
-if [[ -x scripts/node-doctor ]]; then
+# (node-doctor checks the server's own dependencies, which a fresh Docker-only copy doesn't have)
+if [[ -x scripts/node-doctor && -d node_modules ]]; then
   ./scripts/node-doctor --production --env-from env || warn "node-doctor reported problems above: fix every FAIL (read every WARN) before starting."
 fi
 
@@ -1901,7 +1997,9 @@ cat <<EOF
 =============================================================================
   Switched to beta mainnet ($REF). Backup: $BACKUP
 =============================================================================
-  Start it in byobu (the first start builds the Docker image: several minutes):
+${OLDDIR:+Your old node is in $OLDDIR. It holds a copy of your node key: keep it private,
+and delete it once the new node has run well for a while.
+}  Start it in byobu (the first start builds the Docker image: several minutes):
       ~/start-mainnet.sh
   Check:   demos-mainnet status
   Logs:    docker logs -f demos-node_$NODE_PORT
