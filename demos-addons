@@ -745,6 +745,9 @@ mainnet() {
       runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
       [[ -z "$(ask "Enter to finish, r to check again:" "")" ]] && break
     done
+    if yes_no "See which NFTs in your wallet can stake this node? [y/N]:" n; then
+      runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet stake" || true
+    fi
     yes_no "Run the move again (only to change its settings)? [y/N]:" n || return 0
   fi
   local open=no
