@@ -1996,6 +1996,7 @@ import fcntl
 import json
 import os
 import random
+import re
 import socket
 import subprocess
 import sys
@@ -2142,6 +2143,30 @@ def save_state(path, state):
     os.replace(tmp, path)
 
 
+LINK_DOWN_SECONDS = 230    # a linked node must miss 3 checks in a row (they run every 2 minutes)
+LINKED_DOWN = "Linked node "
+
+
+def other_port(ref):
+    """The same node's address on the other network's usual port, or None."""
+    for a, b in ((":53550", ":54550"), (":54550", ":53550")):
+        if ref.rstrip("/").endswith(a):
+            return ref.rstrip("/")[:-len(a)] + b
+    return None
+
+
+def answers(url):
+    try:
+        return isinstance(own_block(node_info(url))[0], int)
+    except (urllib.error.URLError, OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def alert_key(problem):
+    """A problem without its running counts, so the same one isn't sent again at every check."""
+    return re.sub(r"\d+(?= min\b)|\d+(?= blocks\b)|\(\d+ vs \d+\)|(?<=stuck at )\d+", "#", problem)
+
+
 def check(cfg, state, now):
     """Returns (problems, summary_lines) and updates state in place."""
     problems, summary = [], []
@@ -2187,14 +2212,26 @@ def check(cfg, state, now):
 
     # Lag behind peers / reference nodes
     network = list(peers)
-    for ref in [u.strip() for u in cfg["REFERENCE_URLS"].split(",") if u.strip()]:
+    refs = [u.strip() for u in cfg["REFERENCE_URLS"].split(",") if u.strip()]
+    down = {u: t for u, t in (state.get("linked_down") or {}).items() if u in refs}
+    state["linked_down"] = down
+    for ref in refs:
         try:
             ref_block, _ = own_block(node_info(ref))
             if isinstance(ref_block, int):
                 network.append(ref_block)
                 summary.append(f"Reference {ref}: {ref_block}")
-        except (urllib.error.URLError, OSError, ValueError):
+            down.pop(ref, None)
+        except (urllib.error.URLError, OSError, ValueError, AttributeError, TypeError):
+            moved = other_port(ref)
+            if moved and answers(moved):   # it changed network: up, but its height can't be compared
+                down.pop(ref, None)
+                summary.append(f"Reference {ref}: now answers on {moved} (link your nodes again)")
+                continue
             summary.append(f"Reference {ref}: unreachable")
+            since = down.setdefault(ref, now)
+            if now - since >= LINK_DOWN_SECONDS:
+                problems.append(f"{LINKED_DOWN}{ref} has not answered for {int((now - since) / 60)} min")
     if isinstance(block, int) and network:
         height = max(network)
         lag = height - block
@@ -2485,7 +2522,8 @@ def main():
 
     previous = state.get("problems", [])
     remind_s = float(cfg["REMIND_HOURS"]) * 3600
-    changed = sorted(problems) != sorted(previous)
+    keys = sorted(map(alert_key, problems))
+    changed = keys != sorted(map(alert_key, previous))
     reminder = problems and remind_s > 0 and now - state.get("last_alert", 0) > remind_s
 
     if problems and (changed or reminder):
@@ -2497,7 +2535,9 @@ def main():
         if send_telegram(cfg, text):
             state["last_alert"] = now
     elif not problems and previous:
-        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
+        back = [f"• {p.split(' has not answered')[0]} is answering again"
+                for p in previous if p.startswith(LINKED_DOWN)]
+        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(back + summary))
         state["last_alert"] = now
 
     news = seat_change(state, word, mint, name)
