@@ -306,8 +306,10 @@ if not exist "%FDIR%" mkdir "%FDIR%"
 echo.
 echo ==^> Your fleet: %FCONF%
 if exist "%FCONF%" goto :fleethave
+:fleetfirstuser
 set "DEFUSER=demos"
-set /p "DEFUSER=  Node user on your VPSs (the same on all of them) [demos]: "
+set /p "DEFUSER=  Node user on your VPSs, a login name and not an IP address [demos]: "
+echo %DEFUSER%| findstr /r "^[a-z_][a-z0-9_-]*$" >nul || goto :fleetfirstuser
 > "%FCONF%" echo # demos-fleet settings. Keep this file private (it can hold your Telegram token).
 >>"%FCONF%" echo # [fleet] = settings shared by all nodes. Each [name] section below is one node;
 >>"%FCONF%" echo # a node section can override any shared setting (for example ssh_port).
@@ -331,6 +333,16 @@ echo   Created %FCONF%
 set "DEFUSER="
 for /f "usebackq tokens=1,* delims==" %%a in ("%FCONF%") do call :fleetdef "%%a" "%%b"
 if not defined DEFUSER set "DEFUSER=demos"
+rem an IP address typed as the node user would break every node that relies on the default
+echo %DEFUSER%| findstr /r "^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul || goto :fleetuserok
+echo   ! The node user saved in your fleet is an IP address ^(%DEFUSER%^). It should be a login name.
+:fleetuserask
+set "NEWUSER=demos"
+set /p "NEWUSER=  Node user on your VPSs [demos]: "
+echo %NEWUSER%| findstr /r "^[a-z_][a-z0-9_-]*$" >nul || goto :fleetuserask
+powershell -NoProfile -Command "$re='^(node_user\s*=\s*)'+[regex]::Escape($env:DEFUSER)+'\s*$'; $o=(Get-Content -LiteralPath $env:FCONF) -replace $re,('${1}'+$env:NEWUSER); Set-Content -LiteralPath $env:FCONF -Value $o"
+set "DEFUSER=%NEWUSER%"
+:fleetuserok
 set "FNAME="
 set /p "FNAME=  Name for this node (for example demos-04): "
 if "%FNAME%"=="" goto :menu
@@ -695,7 +707,8 @@ curl -fsSL --retry 3 -o "%FL%\%~1" %FRAW%/%~1 || exit /b 1
 <nul set /p "=demos-tools %TOOLS_SIGNER%" > "%FL%\allowed"
 ssh-keygen -Y verify -f "%FL%\allowed" -I demos-tools -n demos-tools -s "%FL%\SHA256SUMS.sig" < "%FL%\SHA256SUMS" >nul 2>nul || goto :fetchbad
 set "WANT="
-for /f "usebackq tokens=1" %%a in (`findstr /e /c:"  %~1" "%FL%\SHA256SUMS"`) do set "WANT=%%a"
+rem not "findstr /e": it finds no line ends in a file with Unix line endings, like SHA256SUMS
+for /f "usebackq tokens=1,2" %%a in ("%FL%\SHA256SUMS") do if "%%b"=="%~1" set "WANT=%%a"
 set "HAVE="
 for /f "usebackq skip=1 delims=" %%h in (`certutil -hashfile "%FL%\%~1" SHA256`) do if not defined HAVE set "HAVE=%%h"
 if not defined WANT goto :fetchbad
@@ -767,7 +780,7 @@ if defined LOCAL exit /b 0
 set "SUMSFILE=%TEMP%\demos-sums.txt"
 curl -fsSL --max-time 10 -o "%SUMSFILE%" %RAW%/SHA256SUMS >nul 2>nul || exit /b 0
 set "WANT="
-for /f "usebackq tokens=1" %%a in (`findstr /e /c:"  demos-install.bat" "%SUMSFILE%"`) do set "WANT=%%a"
+for /f "usebackq tokens=1,2" %%a in ("%SUMSFILE%") do if "%%b"=="demos-install.bat" set "WANT=%%a"
 set "HAVE="
 for /f "usebackq skip=1 delims=" %%h in (`certutil -hashfile "%SELF%" SHA256`) do if not defined HAVE set "HAVE=%%h"
 if not defined WANT exit /b 0

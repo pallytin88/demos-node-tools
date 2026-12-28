@@ -336,7 +336,10 @@ add_to_fleet() {
   mkdir -p "$dir"
   say "Your fleet: $conf"
   if [[ ! -f "$conf" ]]; then
-    read -rp "  Node user on your VPSs (the same on all of them) [demos]: " def_user; def_user="${def_user:-demos}"
+    while :; do
+      read -rp "  Node user on your VPSs, a login name and not an IP address [demos]: " def_user; def_user="${def_user:-demos}"
+      [[ "$def_user" =~ ^[a-z_][a-z0-9_-]*$ ]] && break
+    done
     cat > "$conf" <<EOF
 # demos-fleet settings. Keep this file private (it can hold your Telegram token).
 # [fleet] = settings shared by all nodes. Each [name] section below is one node;
@@ -361,6 +364,17 @@ EOF
     ok "Created $conf"
   fi
   def_user=$(awk -F' *= *' '/^\[fleet\]/{f=1;next} /^\[/{f=0} f && $1=="node_user"{print $2; exit}' "$conf")
+  if [[ "$def_user" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then   # would break every node that relies on it
+    warn "The node user saved in your fleet is an IP address ($def_user). It should be a login name."
+    local new_user rest
+    while :; do
+      read -rp "  Node user on your VPSs [demos]: " new_user; new_user="${new_user:-demos}"
+      [[ "$new_user" =~ ^[a-z_][a-z0-9_-]*$ ]] && break
+    done
+    rest=$(awk -v old="$def_user" -v new="$new_user" -F' *= *' '$1=="node_user" && $2==old {$0="node_user = " new} {print}' "$conf")
+    printf '%s\n' "$rest" > "$conf"
+    def_user="$new_user"
+  fi
   echo "  Nodes already in it: $(grep -E '^\[[^]]+\]$' "$conf" | grep -v '^\[fleet\]$' | tr -d '[]' | xargs || true)"
   read -rp "  Name for this node (for example demos-04): " name
   [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,30}$ && "$name" != fleet ]] || die "Use letters, digits, - or _ for the name."
