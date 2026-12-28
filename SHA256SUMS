@@ -1,9 +1,9 @@
-# serial 1798496066 (2026-12-28 22:14 UTC)  github.com/pallytin88/demos-node-tools
-ba1410c4f283e5864d1fe74a7bcae62a5a9bcbc5edc226f6b2832e9587879ef5  demos-node-setup.sh
+# serial 1798496705 (2026-12-28 22:25 UTC)  github.com/pallytin88/demos-node-tools
+d1016b9e54ba72033cc03c00aa4401c3b55ec60cfe53d4cffb2f12fe73229cba  demos-node-setup.sh
 74230c0ab5e693337e5003ae6cbe01f662f3e6e4b3255e9633df218e39350c4a  demos-update
 d40ca475860c223ebce41b3e3208ae14bab6a0b46e9b1fd037c9caf8a255bcaf  demos-addons
 84986b14594c8c14e134d25564681bb8b62f9ba5dbd2d691a971cc04587513b9  demos-switch
-21115e5fe4589efe89623cb3de5ba85d09a0c0b9939cf74bea94845aa26364f8  demos-mainnet
+ff823b686a45d3b7b07d5b0413f0b74393142a34b7fa7624e9276d7015cef5fc  demos-mainnet
 ef9593bde48d2f000074c7a1475f9d6cefe179a7da4f14f4382d42688e520386  demos-monitor.py
 9e1793ef249afa4255586ca29f71d08182de43d155500e8f47194ead8676f5ec  demos-guard
 bf86578ba7763c74ebe67959b1fdedfee5ea08329c304f0ef999f48df7ec2f12  demos-install.sh

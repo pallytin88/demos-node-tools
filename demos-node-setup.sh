@@ -1799,12 +1799,23 @@ old_address() {  # the old node's own record: what it answered while running, el
   fi
   [[ "$a" =~ ^0x[0-9a-fA-F]{64}$ ]] && tr 'A-F' 'a-f' <<< "$a" || true
 }
+KEY_SRC=.demos_identity   # testnet nodes may run on .demos_identity_testnet instead
 if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" && "${DEMOS_NEW_KEY:-}" != yes ]]; then
-  [[ -n "$VOL_ID" || -s .demos_identity ]] \
+  [[ -n "$VOL_ID" || -s .demos_identity ]] || { [[ -s .demos_identity_testnet ]] && KEY_SRC=.demos_identity_testnet; }
+  [[ -n "$VOL_ID" || -s "$KEY_SRC" ]] \
     || die "Can't find this node's key (~/node/.demos_identity), so its identity can't be kept. Nothing was changed. Copy the key the node uses to that file, then run this again."
   OLD_ADDR="$(old_address)"
-  if [[ -n "$VOL_ID" ]]; then NEW_ADDR="$(address_of_key <<< "$VOL_ID")"; else NEW_ADDR="$(address_of_key < .demos_identity)"; fi
+  if [[ -n "$VOL_ID" ]]; then NEW_ADDR="$(address_of_key <<< "$VOL_ID")"; else NEW_ADDR="$(address_of_key < "$KEY_SRC")"; fi
   [[ "$NEW_ADDR" =~ ^0x[0-9a-f]{64}$ ]] || NEW_ADDR=""
+  # Two key files: take the one that gives the address the old node actually ran with
+  if [[ -n "$OLD_ADDR" && "$NEW_ADDR" != "$OLD_ADDR" && -s .demos_identity_testnet \
+        && "$(address_of_key < .demos_identity_testnet)" == "$OLD_ADDR" ]]; then
+    KEY_SRC=.demos_identity_testnet; VOL_ID=""; NEW_ADDR="$OLD_ADDR"
+  fi
+  [[ "$KEY_SRC" == .demos_identity ]] || ok "Your node ran on ~/node/$KEY_SRC: that is the key that moves over"
+  if [[ -z "$OLD_ADDR" && "$KEY_SRC" == .demos_identity && -s .demos_identity_testnet ]] && ! cmp -s .demos_identity .demos_identity_testnet; then
+    warn "There is a second key, ~/node/.demos_identity_testnet. If your node ran on that one, stop and copy it to ~/node/.demos_identity first."
+  fi
   echo "  Old node's address:    ${OLD_ADDR:-not found}"
   echo "  Address after move:    ${NEW_ADDR:-could not be worked out}"
   if [[ -n "$OLD_ADDR" && -n "$NEW_ADDR" ]]; then
@@ -1923,8 +1934,8 @@ if [[ -n "$NEWDIR" ]]; then
   if [[ -z "$IDENTITY_FILE" ]]; then
     if [[ -n "$VOL_ID" ]]; then
       (umask 077; printf '%s\n' "$VOL_ID" > "$NEWDIR/.demos_identity")
-    elif [[ -s "$NODE_DIR/.demos_identity" ]] || (cd "$NODE_DIR" && make_identity); then
-      install -m 600 "$NODE_DIR/.demos_identity" "$NEWDIR/.demos_identity"
+    elif [[ -s "$NODE_DIR/$KEY_SRC" ]] || (cd "$NODE_DIR" && make_identity); then
+      install -m 600 "$NODE_DIR/$KEY_SRC" "$NEWDIR/.demos_identity"
     fi
   fi
   OLDDIR="$HOME/node-before-mainnet-$(date +%Y%m%d-%H%M%S)"
