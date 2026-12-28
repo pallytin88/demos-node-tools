@@ -516,12 +516,37 @@ link_nodes() {
   run_addon link
 }
 
+# Says which fleet nodes have finished syncing on beta mainnet and aren't validating yet
+ready_check() {
+  [[ -z "$LOCAL" ]] || return 0
+  local conf="$HOME/demos-fleet/fleet.conf" nodes name ip user port _np ready="" msg
+  [[ -f "$conf" ]] || return 0
+  nodes=$(fleet_nodes "$conf"); [[ -n "$nodes" ]] || return 0
+  while read -r name ip user port _np; do
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    if [[ "$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+             "$user@$ip" 'demos-mainnet status --brief' 2>/dev/null || true)" == READY ]]; then
+      ready="$ready $name"
+    fi
+  done <<< "$nodes"
+  [[ -n "$ready" ]] || return 0
+  msg="Ready to stake on node:$ready"
+  printf '\n  \033[1;32m*** %s ***\033[0m\n' "$msg"
+  echo "  Get the OmniPoint gateway address from the Demos team before you sign anything."
+  if command -v osascript >/dev/null; then
+    osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
+  elif command -v notify-send >/dev/null; then
+    notify-send "Demos Node Launcher" "$msg" >/dev/null 2>&1 || true
+  fi
+}
+
 # ---------------------------------------------------------------------------------------- menu
 echo
 echo "  Demos node installer"
 [[ -z "$LOCAL" ]] || echo "  (local mode: uses demos-node-setup.sh from this folder)"
 check_self
 fleet_auto_update
+ready_check
 MAINNET_OPEN=no
 [[ -z "$LOCAL" ]] && MAINNET_OPEN=$(curl -fsSL --max-time 10 "$RAW/mainnet-status" 2>/dev/null | sed -n 's/^MAINNET_OPEN=//p' | tr -d '[:space:]' || true)
 while :; do

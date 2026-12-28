@@ -25,6 +25,7 @@ Settings live in ~/.demos-monitor.env (KEY=VALUE lines). See the guide, section 
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -214,6 +215,21 @@ def check(cfg, state, now):
     return problems, summary
 
 
+def ready_to_stake(cfg, state):
+    """True once, when a mainnet node is synced and holds no validator seat."""
+    tool = "/usr/local/bin/demos-mainnet"
+    if state.get("ready_sent") or ":5455" not in cfg["NODE_URL"] or not os.path.exists(tool):
+        return False
+    try:
+        word = subprocess.run([tool, "status", "--brief"], capture_output=True, text=True,
+                              timeout=90).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if word in ("VALIDATING", "LEAVING"):
+        state["ready_sent"] = True   # already staked: nothing to announce
+    return word == "READY"
+
+
 def main():
     cfg = load_config()
     args = sys.argv[1:]
@@ -268,6 +284,11 @@ def main():
     elif not problems and previous:
         send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
         state["last_alert"] = now
+
+    if ready_to_stake(cfg, state):
+        state["ready_sent"] = send_telegram(
+            cfg, f"🟢 Demos node {name} is synced on beta mainnet and ready to stake.\n"
+                 "Staking needs the Demos team's OmniPoint gateway address: get it before you sign.")
 
     state["problems"] = problems
     save_state(cfg["STATE_FILE"], state)

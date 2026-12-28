@@ -37,6 +37,7 @@ call :checkself
 set "MAINNET_OPEN=no"
 if defined LOCAL goto :menu
 curl -fsSL --max-time 10 -o "%TEMP%\demos-mainnet-status.txt" %RAW%/mainnet-status >nul 2>nul && findstr /b /c:"MAINNET_OPEN=yes" "%TEMP%\demos-mainnet-status.txt" >nul && set "MAINNET_OPEN=yes"
+call :readycheck
 
 :menu
 echo.
@@ -481,6 +482,28 @@ if "%RC%"=="20" echo   ! No demos-update on this node yet: check it with 'One no
 if "%RC%"=="255" echo   ! Couldn't log in as %~3 ^(offline, wrong user or port, or your IP is blocked^).
 if not "%RC%"=="20" if not "%RC%"=="255" echo   ! Couldn't check without a password yet ^(it stops asking after the node's next daily check^).
 set "NOTCHK=%NOTCHK% %~1"
+exit /b 0
+
+:readycheck
+rem Says which fleet nodes have finished syncing on beta mainnet and aren't validating yet
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" exit /b 0
+set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
+type nul > "%LISTFILE%"
+set "FLEETACTION=fleetlist"
+call :fleetparse
+set "FLEETACTION="
+set "READY="
+for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :readyone %%a %%b %%c %%d
+if not defined READY exit /b 0
+echo.
+echo   *** Ready to stake on node:%READY% ***
+echo   Get the OmniPoint gateway address from the Demos team before you sign anything.
+powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Ready to stake on node: ' + $env:READY.Trim(), 'Demos Node Launcher')" >nul 2>nul
+exit /b 0
+
+:readyone
+for /f "delims=" %%r in ('ssh -n -p %4 -o BatchMode^=yes -o ConnectTimeout^=8 -o StrictHostKeyChecking^=accept-new %3@%2 "demos-mainnet status --brief" 2^>nul') do if "%%r"=="READY" call set "READY=%%READY%% %1"
 exit /b 0
 
 :fleetinstall

@@ -100,10 +100,27 @@ show_status() {
     *) warn "Couldn't check the validator seat." ;;
   esac
 }
+brief_status() {  # one word for the launcher and monitor: NA DOWN SYNCING SYNCED READY VALIDATING LEAVING
+  local port url mine net address
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)
+  [[ "$port" == 5455* ]] || { echo NA; return 0; }
+  url="http://localhost:$port"
+  mine=$(height_of "$url")
+  [[ -n "$mine" ]] || { echo DOWN; return 0; }
+  net=$(network_height)
+  [[ -n "$net" ]] && (( net - mine <= 5 )) || { echo SYNCING; return 0; }
+  address=$(curl -s -m 8 "$url/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
+  case "$(seat_status "$port" "$address")" in
+    none|exited) echo READY ;;
+    active) echo VALIDATING ;;
+    leaving) echo LEAVING ;;
+    *) echo SYNCED ;;
+  esac
+}
 if [[ "${1:-}" == status ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
-  show_status
+  if [[ "${2:-}" == --brief ]]; then brief_status; else show_status; fi
   exit 0
 fi
 
