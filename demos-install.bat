@@ -45,7 +45,7 @@ echo   What would you like to do?
 echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
 echo     2^) Check for updates ^(your whole fleet, or one node^)
 echo     3^) Reconnect to a setup that's running
-echo     4^) Add Telegram alerts
+echo     4^) Set up Telegram monitoring ^(a bot messages you if a node goes down^)
 echo     5^) Link my nodes ^(each one watches the others^)
 echo     6^) Add a VPS to my fleet
 echo     7^) Augment node security ^(see what is on for each server, and turn items on or off^)
