@@ -76,7 +76,7 @@ ask_node_user() {  # sets LOGIN to the node user, after checking that the key wo
   LOGIN="$nuser"
 }
 
-ask_login() {  # options 2-5: log in as root or the node user; adds your key with a password if needed
+ask_login() {  # options 2-4: log in as root or the node user; adds your key with a password if needed
   local u
   echo "  Servers set up with the Demos setup script don't allow root: use your node user there."
   read -rp "  Log in as [root]: " u; u="${u:-root}"
@@ -148,7 +148,7 @@ dashboard() {  # a live web page of the fleet, served on this computer only
     if yes_no "The dashboard is running. Stop it? [y/N]:" n; then dash_stop; ok "Dashboard stopped"; return 0; fi
   fi
   if [[ ! -f "$dir/fleet.conf" ]] || [[ -z "$(fleet_nodes "$dir/fleet.conf")" ]]; then
-    warn "There are no nodes in your fleet yet: add them first (option 6)."; return 0
+    warn "There are no nodes in your fleet yet: add them first (option 5)."; return 0
   fi
   if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
     warn "The dashboard needs Python 3.8 or newer: get it from https://www.python.org/downloads/"; return 0
@@ -167,7 +167,7 @@ dashboard() {  # a live web page of the fleet, served on this computer only
   done
   if [[ -z "$url" ]]; then warn "The dashboard didn't start:"; tail -n 5 "$log" 2>/dev/null; dash_stop; return 0; fi
   ok "Dashboard: $url (only this computer can open it)"
-  if dash_running; then echo "  The menu stays usable. It runs until you quit the launcher, or choose 10 again to stop it."; fi
+  if dash_running; then echo "  The menu stays usable. It runs until you quit the launcher, or choose 9 again to stop it."; fi
 }
 
 # ---------------------------------------------------------------------------- 1. set up a node
@@ -244,7 +244,7 @@ EOF
   echo "      1. Log in as your node user, then run:  byobu"
   echo "      2. Start the node:  ~/start-mainnet.sh   (F6 leaves it running)"
   echo "    DEMOS NFT holders: after syncing has completed (TG bot /status, or demos-mainnet status),"
-  echo "    choose 8 to stake your NFT."
+  echo "    choose 7 to stake your NFT."
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
@@ -433,7 +433,7 @@ EOF
       ssh "${SSH_OPTS[@]}" "$user@$IP" \
         "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" < "$KEY.pub" || true
       if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$user@$IP" true 2>/dev/null; then ok "Your key logs in as $user@$IP"
-      else warn "It still doesn't log in. Check the IP, port, user and password, then add $name again (option 6)."; fi
+      else warn "It still doesn't log in. Check the IP, port, user and password, then add $name again (option 5)."; fi
     fi
   fi
   auto_link
@@ -552,7 +552,7 @@ node_security() {
 link_fleet() {
   local nodes="$1" name ip user port others out linked=0 failed="" noalert=""
   if [[ $(printf '%s\n' "$nodes" | grep -c .) -lt 2 ]]; then
-    warn "Your fleet has only one node: add another one first (option 6)."; return 0
+    warn "Your fleet has only one node: add another one first (option 5)."; return 0
   fi
   say "Linking your fleet nodes to each other"
   while read -r name ip user port _np; do
@@ -606,7 +606,7 @@ ready_check() {
   if [[ -n "$ready" ]]; then
     msg="${msg}Ready to stake on node:$ready"
     printf '\n  \033[1;32m*** Ready to stake on node:%s ***\033[0m\n' "$ready"
-    echo "  To take a seat: choose 8 and pick that server."
+    echo "  To take a seat: choose 7 and pick that server."
   fi
   if command -v osascript >/dev/null; then
     osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
@@ -649,7 +649,7 @@ backup_keys() {
 }
 
 # ------------------------------------------------------------------- 12. restore from a backup
-pick_backup() {  # sets BDIR to a folder made by option 11
+pick_backup() {  # sets BDIR to a folder made by option 10
   local root="$HOME/demos-backups" newest="" d
   if [[ -d "$root" ]]; then
     newest="$(ls -1t "$root" 2>/dev/null | head -n1 || true)"
@@ -658,7 +658,7 @@ pick_backup() {  # sets BDIR to a folder made by option 11
   fi
   read -rp "  Which one? Type its name, or the full path of a backup folder${newest:+ [$newest]}: " d
   d="${d:-$newest}"
-  [[ -n "$d" ]] || { warn "There's no backup to restore from. Make one with option 11."; return 1; }
+  [[ -n "$d" ]] || { warn "There's no backup to restore from. Make one with option 10."; return 1; }
   [[ -d "$d" ]] || d="$root/$d"
   [[ -d "$d" ]] || { warn "No folder called that."; return 1; }
   BDIR="$d"
@@ -753,38 +753,38 @@ while :; do
   echo "    2) Check for updates (your whole fleet, or one node)"
   echo "    3) Reconnect to a setup that's running"
   echo "    4) Set up Telegram Monitoring"
-  echo "    6) Add a VPS to my fleet"
-  echo "    7) Augment node security (see what is on for each server, and turn items on or off)"
+  echo "    5) Add a VPS to my fleet"
+  echo "    6) Augment node security (see what is on for each server, and turn items on or off)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
-    echo "    8) Stake Node NFT"
-    echo "    9) Move to Beta Mainnet (for nodes on testnet)"
+    echo "    7) Stake Node NFT"
+    echo "    8) Move to Beta Mainnet (for nodes on testnet)"
   else
-    printf '\033[90m    8) Stake Node NFT   Coming Soon!\033[0m\n'
-    printf '\033[90m    9) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+    printf '\033[90m    7) Stake Node NFT   Coming Soon!\033[0m\n'
+    printf '\033[90m    8) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
-  echo "   10) Node dashboard (live web page of your fleet, on this computer)"
-  echo "   11) Back up your node key and SSH key"
-  echo "   12) Restore from a backup (node identity, or SSH key)"
+  echo "    9) Node dashboard (live web page of your fleet, on this computer)"
+  echo "   10) Back up your node key and SSH key"
+  echo "   11) Restore from a backup (node identity, or SSH key)"
   echo "    q) Quit"
-  read -rp "  Choose 1-12 or q: " CHOICE
+  read -rp "  Choose 1-11 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
     3) reconnect ;;
     4) telegram_setup ;;
-    6) add_to_fleet ;;
-    7) node_security ;;
-    8|9) if [[ "$CHOICE" == 8 ]]; then ACT=stake; else ACT=mainnet; fi
+    5) add_to_fleet ;;
+    6) node_security ;;
+    7|8) if [[ "$CHOICE" == 7 ]]; then ACT=stake; else ACT=mainnet; fi
        if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
          warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
          yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon "$ACT"
        else
          run_addon "$ACT"
        fi ;;
-    10) dashboard ;;
-    11) backup_keys ;;
-    12) restore_menu ;;
+    9) dashboard ;;
+    10) backup_keys ;;
+    11) restore_menu ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 12, or q." ;;
+    *) warn "Type a number from 1 to 11, or q." ;;
   esac
 done

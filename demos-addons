@@ -794,7 +794,7 @@ stake() {
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
   refresh_monitor
   if ! grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env" 2>/dev/null; then
-    warn "This node is still on testnet. Choose 9 (Move to Beta Mainnet) first."
+    warn "This node is still on testnet. Choose 8 (Move to Beta Mainnet) first."
     return 0
   fi
   local word
@@ -833,7 +833,7 @@ mainnet() {
   if on_mainnet && [[ -f "$USER_HOME/start-mainnet.sh" ]]; then
     say "Beta mainnet status"
     runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
-    echo "  To stake a Demos Node NFT, use option 8 (Stake Node NFT)."
+    echo "  To stake a Demos Node NFT, use option 7 (Stake Node NFT)."
     case "$(runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status --brief" 2>/dev/null || true)" in
       VALIDATING|LEAVING)
         warn "This node holds a validator seat, so there's nothing to move. Keep it running."
@@ -854,7 +854,7 @@ mainnet() {
     echo "  This stops your old node (testnet or stabilisation) and moves it to beta mainnet. A node"
     echo "  that has run is kept aside, and mainbeta is installed fresh with the same node key."
     echo "  To validate there you"
-    echo "  need an approved Demos Node NFT: stake it with option 8 once the node has synced."
+    echo "  need an approved Demos Node NFT: stake it with option 7 once the node has synced."
     yes_no "Move this node to beta mainnet? [y/N]:" n || { echo "  Cancelled. Nothing was changed."; return 0; }
   fi
 
@@ -917,7 +917,7 @@ mainnet() {
   echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
   echo "  The first start builds the Docker image, which takes several minutes."
   echo "  Check progress any time: choose this option again, or run  demos-mainnet status"
-  echo "  Demos NFT holders: once it says Synced, choose 8 (Stake Node NFT)."
+  echo "  Demos NFT holders: once it says Synced, choose 7 (Stake Node NFT)."
   echo "  In your fleet, set  node_port = 54550  for this node. To go back: demos-switch rollback"
   return 0
 }
@@ -1066,7 +1066,7 @@ Keys inside node-keys.tar.gz.enc:
 $list
 CURRENT-node-key $cur
 
-The easy way: in the launcher choose 12 (Restore from a backup), then a for the node key or s for
+The easy way: in the launcher choose 11 (Restore from a backup), then a for the node key or s for
 the SSH key. By hand:
 
 OPEN THE BACKUP (copy node-keys.tar.gz.enc to a Linux or Mac machine; it asks for your passphrase):

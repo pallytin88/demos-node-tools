@@ -14,13 +14,13 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 2. Check for updates | Checks your whole fleet at once (or one node by IP): waiting tool updates and new node code. Installs the tool updates if you say yes, without asking for passwords |
 | 3. Reconnect | Back to a setup that's running, after a dropped connection |
 | 4. Set up Telegram Monitoring | Installs the health monitor if needed, checks your bot token, finds your chat and sends a test message. With two or more nodes in your fleet it then links them: each one alerts you if it falls behind the others or one stops answering |
-| 6. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
-| 7. Augment node security | Includes turning on direct login with your computer's key (no password). Pick a server from your fleet (or give its IP). It lists each protection as on or off: automatic security updates, firewall, the filter for ports Docker opens, fail2ban, safer network settings, audit logging, and password and root login over SSH. Switch any of them on or off, or turn on everything except the password and root changes. Turning off password or root login is tested from a second window and undone if the test fails |
-| 8. Stake Node NFT | For a synced beta mainnet node: lists the approved NFTs in your wallet, shows how to sign, takes the pasted command and stakes |
-| 9. Move to Beta Mainnet | For nodes installed on testnet or the stabilisation branch (new installs go to beta mainnet by themselves). It gets the Demos team's latest signed values, stops the old node, keeps its folder aside untouched and installs `mainbeta` fresh with the same node key. No old database, `.env` or peer list is reused |
-| 10. Node dashboard | A live web page on your own computer showing every node in your fleet: online or down, block height, peers, readiness and NFT staking. Needs Python 3.8+. Read-only, and only your computer can open it |
-| 11. Back up your node key and SSH key | Saves to `demos-backups` in your home folder: the node key (encrypted on the server with your passphrase), your SSH key, your fleet list and restore instructions |
-| 12. Restore from a backup | **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
+| 5. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
+| 6. Augment node security | Includes turning on direct login with your computer's key (no password). Pick a server from your fleet (or give its IP). It lists each protection as on or off: automatic security updates, firewall, the filter for ports Docker opens, fail2ban, safer network settings, audit logging, and password and root login over SSH. Switch any of them on or off, or turn on everything except the password and root changes. Turning off password or root login is tested from a second window and undone if the test fails |
+| 7. Stake Node NFT | For a synced beta mainnet node: lists the approved NFTs in your wallet, shows how to sign, takes the pasted command and stakes |
+| 8. Move to Beta Mainnet | For nodes installed on testnet or the stabilisation branch (new installs go to beta mainnet by themselves). It gets the Demos team's latest signed values, stops the old node, keeps its folder aside untouched and installs `mainbeta` fresh with the same node key. No old database, `.env` or peer list is reused |
+| 9. Node dashboard | A live web page on your own computer showing every node in your fleet: online or down, block height, peers, readiness and NFT staking. Needs Python 3.8+. Read-only, and only your computer can open it |
+| 10. Back up your node key and SSH key | Saves to `demos-backups` in your home folder: the node key (encrypted on the server with your passphrase), your SSH key, your fleet list and restore instructions |
+| 11. Restore from a backup | **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 
@@ -36,7 +36,7 @@ The warnings appear because the apps aren't signed with a paid Apple or Microsof
 
 ### Opening beta mainnet (maintainers)
 
-Beta mainnet is open in the launcher (`MAINNET_OPEN=yes` in `mainnet-status`). To show option 8 as "Coming Soon!" again, set it to `no` and run `publish.sh`.
+Beta mainnet is open in the launcher (`MAINNET_OPEN=yes` in `mainnet-status`). To show option 7 as "Coming Soon!" again, set it to `no` and run `publish.sh`.
 
 ## Install a node without the app
 

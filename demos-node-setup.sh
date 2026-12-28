@@ -45,7 +45,7 @@ GOSSIP_PORT=9095
 LOG_FILE="/var/log/demos-node-setup.log"
 
 # Nodes run testnet until the Demos team opens beta mainnet to other validators; demos-mainnet
-# (launcher option 9) moves a node over then. The Demos repository's default branch is mainbeta.
+# (launcher option 8) moves a node over then. The Demos repository's default branch is mainbeta.
 DEFAULT_NODE_BRANCH="testnet"
 
 # Where the helper tools are published (filled in by publish.sh); demos-update keeps them current
@@ -338,7 +338,7 @@ if [[ "$EXISTING_NODE" == keep ]] && grep -qE '^EXPOSED_URL=.*:54550' "$TARGET_D
   echo
   warn "This server already runs a beta mainnet node. Setup doesn't run again on top of it, because"
   warn "that would change its settings and restart Docker, taking the node offline."
-  echo "  For tool updates use  sudo demos-update , for security settings the launcher's option 7."
+  echo "  For tool updates use  sudo demos-update , for security settings the launcher's option 6."
   echo "  Nothing was changed."
   exit 0
 fi
@@ -675,7 +675,7 @@ elif [[ -s /root/.ssh/authorized_keys ]] && preset_yes "$COPY_ROOT_KEY" "Copy ro
   ok "SSH key copied"
 else
   warn "$NODE_USER has no SSH key yet. From YOUR computer run:  ssh-copy-id -p $CURRENT_SSH_PORT $NODE_USER@$PUBLIC_IP"
-  warn "SSH hardening (step 15) will be skipped until a key exists. Turn it on later with the launcher's option 7."
+  warn "SSH hardening (step 15) will be skipped until a key exists. Turn it on later with the launcher's option 6."
 fi
 
 # ----------------------------------------------------------------------------- 3. docker
@@ -3712,7 +3712,7 @@ if [[ $MAINNET_INSTALL == yes && $MOVED == yes ]]; then
   3. Start the node:          ~/start-mainnet.sh
                               The first start builds it: several minutes. F6 leaves it running.
   4. DEMOS NFT HOLDERS: after syncing has completed (check via TG bot: send /status,
-     or use the command:  demos-mainnet status), choose 8 "Stake Node NFT" in the launcher.
+     or use the command:  demos-mainnet status), choose 7 "Stake Node NFT" in the launcher.
 
   Back up your node key off this server:  ~/node/.demos_identity
   Tool updates:  sudo demos-update
@@ -3725,7 +3725,7 @@ elif [[ $MAINNET_INSTALL == yes ]]; then
 =============================================================================
   THE NODE IS INSTALLED, BUT NOT ON BETA MAINNET YET
 =============================================================================
-  Fix what the messages above say, then in the launcher choose 9 "Move to Beta Mainnet".
+  Fix what the messages above say, then in the launcher choose 8 "Move to Beta Mainnet".
   Don't start the node before that.
 =============================================================================
 EOF
@@ -3757,7 +3757,7 @@ cat <<EOF
  11. Audit log:         sudo ausearch -k demos_identity -i         (who read or changed the identity)
                         sudo aureport --summary                    (overview; guide 8.5)
  12. Switch version:    stop the node, then: demos-switch BRANCH   (guide 4.10)
- 13. Beta mainnet:      in the launcher, choose 9 "Move to Beta Mainnet".
+ 13. Beta mainnet:      in the launcher, choose 8 "Move to Beta Mainnet".
  14. Tool updates:      sudo demos-update --status    (where updates come from, last check)
                         sudo demos-update             (update now; the node is not touched)
                         A container that must be public (only if the Demos team says so)
@@ -3768,7 +3768,7 @@ cat <<EOF
   Several nodes: run this script on each VPS, keep them on the same branch or commit,
   and give each its own identity (guide section 9).
 
-  Beta mainnet: in the launcher, choose 9 "Move to Beta Mainnet".
+  Beta mainnet: in the launcher, choose 8 "Move to Beta Mainnet".
 EOF
 
 # Printed last, so the commands to run the node are on screen when setup ends
@@ -3782,7 +3782,7 @@ cat <<EOF
   3. Start the node:          ~/start-node.sh
   Press F6 to leave it running. To check on it:  demos-monitor --status
 
-  4. DEMOS NFT holders: this node is on testnet. In the launcher choose 9 "Move to Beta
-     Mainnet" first; after syncing has completed, choose 8 "Stake Node NFT".
+  4. DEMOS NFT holders: this node is on testnet. In the launcher choose 8 "Move to Beta
+     Mainnet" first; after syncing has completed, choose 7 "Stake Node NFT".
 =============================================================================
 EOF
