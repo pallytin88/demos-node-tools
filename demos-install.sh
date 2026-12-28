@@ -125,9 +125,12 @@ REMOTE
 }
 
 local_fetch() {  # local_fetch FILE DEST: download FILE to this computer, checked against the signature
-  local t; t=$(mktemp -d)
-  curl -fsSL --retry 3 -o "$t/SHA256SUMS" "$RAW/SHA256SUMS" && curl -fsSL --retry 3 -o "$t/SHA256SUMS.sig" "$RAW/SHA256SUMS.sig" \
-    && curl -fsSL --retry 3 -o "$t/$1" "$RAW/$1" || { rm -rf "$t"; die "Couldn't download $1 from GitHub."; }
+  local t c raw="$RAW"; t=$(mktemp -d)
+  # all three from one commit: just after an update, the branch address can serve old and new mixed
+  c=$(curl -fsS --max-time 15 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$TOOLS_REPO/commits/$TOOLS_BRANCH" 2>/dev/null || true)
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] && raw="https://raw.githubusercontent.com/$TOOLS_REPO/$c"
+  curl -fsSL --retry 3 -o "$t/SHA256SUMS" "$raw/SHA256SUMS" && curl -fsSL --retry 3 -o "$t/SHA256SUMS.sig" "$raw/SHA256SUMS.sig" \
+    && curl -fsSL --retry 3 -o "$t/$1" "$raw/$1" || { rm -rf "$t"; die "Couldn't download $1 from GitHub."; }
   printf 'demos-tools %s\n' "$TOOLS_SIGNER" > "$t/allowed"
   ssh-keygen -Y verify -f "$t/allowed" -I demos-tools -n demos-tools -s "$t/SHA256SUMS.sig" < "$t/SHA256SUMS" >/dev/null 2>&1 \
     || { rm -rf "$t"; die "SIGNATURE CHECK FAILED for $1. Nothing was saved."; }
@@ -144,7 +147,7 @@ dashboard() {  # a live web page of the fleet, served on this computer only
   if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
     warn "The dashboard needs Python 3.8 or newer: get it from https://www.python.org/downloads/"; return 0
   fi
-  local_fetch demos-fleet.py "$dir/demos-fleet.py"
+  (local_fetch demos-fleet.py "$dir/demos-fleet.py") || return 0
   python3 "$dir/demos-fleet.py" web || warn "The dashboard stopped early (see the message above)."
 }
 
@@ -361,10 +364,19 @@ EOF
   echo "  Nodes already in it: $(grep -E '^\[[^]]+\]$' "$conf" | grep -v '^\[fleet\]$' | tr -d '[]' | xargs || true)"
   read -rp "  Name for this node (for example demos-04): " name
   [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,30}$ && "$name" != fleet ]] || die "Use letters, digits, - or _ for the name."
-  grep -qxF "[$name]" "$conf" && die "There's already a node called $name in $conf."
+  local replace=""
+  if grep -qxF "[$name]" "$conf"; then
+    yes_no "$name is already in your fleet. Enter its details again? [y/N]:" n || return 0
+    replace=yes
+  fi
   ask_server
+  ensure_key
   read -rp "  Its node user [${def_user:-demos}]: " user; user="${user:-${def_user:-demos}}"
   if yes_no "Is it a beta mainnet node (port 54550)? [y/N]:" n; then nport=54550; fi
+  if [[ -n "$replace" ]]; then   # drop the old entry (the file keeps its permissions)
+    local rest; rest=$(awk -v s="[$name]" '/^\[/{skip = ($0 == s)} !skip' "$conf")
+    printf '%s\n' "$rest" > "$conf"
+  fi
   {
     echo
     echo "[$name]"
@@ -375,14 +387,21 @@ EOF
   } >> "$conf"
   ok "Added $name ($IP) to $conf"
   if [[ ! -f "$dir/demos-fleet.py" ]] || yes_no "Update demos-fleet.py to the latest version? [Y/n]:" y; then
-    local_fetch demos-fleet.py "$dir/demos-fleet.py"
-    ok "demos-fleet.py is in $dir"
+    if (local_fetch demos-fleet.py "$dir/demos-fleet.py"); then ok "demos-fleet.py is in $dir"
+    else warn "The fleet tool will be downloaded another time; your node is saved."; fi
   fi
   if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$user@$IP" true 2>/dev/null; then
     ok "Your key logs in as $user@$IP"
   else
-    warn "Your key doesn't log in as $user@$IP yet. Set the server up first (option 1), or from the fleet tool:"
-    echo "      cd $dir && python3 demos-fleet.py deploy $name"
+    warn "Your key doesn't log in as $user@$IP yet."
+    echo "  For a new server, set it up first (option 1). For one that's already set up, save your key now."
+    if yes_no "Save your key there, with $user's password? [y/N]:" n; then
+      warn "Careful: 3 wrong passwords in 10 minutes can block your IP for an hour."
+      ssh "${SSH_OPTS[@]}" "$user@$IP" \
+        "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" < "$KEY.pub" || true
+      if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$user@$IP" true 2>/dev/null; then ok "Your key logs in as $user@$IP"
+      else warn "It still doesn't log in. Check the IP, port, user and password, then add $name again (option 6)."; fi
+    fi
   fi
   if [[ $(fleet_nodes "$conf" | grep -c .) -ge 2 ]] && yes_no "Link all your fleet nodes to each other now (they watch each other's block height)? [Y/n]:" y; then
     link_fleet "$(fleet_nodes "$conf")"

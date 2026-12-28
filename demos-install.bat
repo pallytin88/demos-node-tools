@@ -335,12 +335,21 @@ set "FNAME="
 set /p "FNAME=  Name for this node (for example demos-04): "
 if "%FNAME%"=="" goto :menu
 echo %FNAME%| findstr /r "^[A-Za-z0-9][A-Za-z0-9_-]*$" >nul || goto :badfname
-findstr /l /x /c:"[%FNAME%]" "%FCONF%" >nul && goto :dupfname
+set "REPLACE="
+findstr /l /x /c:"[%FNAME%]" "%FCONF%" >nul || goto :fleetnew
+set "ANS=n"
+set /p "ANS=  %FNAME% is already in your fleet. Enter its details again? [y/N]: "
+if /i not "%ANS:~0,1%"=="y" goto :menu
+set "REPLACE=yes"
+:fleetnew
 call :askserver || goto :menu
+call :ensurekey
 set "FUSER=%DEFUSER%"
 set /p "FUSER=  Its node user [%DEFUSER%]: "
 set "FMAIN=n"
 set /p "FMAIN=  Is it a beta mainnet node (port 54550)? [y/N]: "
+rem drop the old entry, only now that the new details are in
+if defined REPLACE powershell -NoProfile -Command "$s=$false; $o=Get-Content -LiteralPath $env:FCONF | ForEach-Object { if($_ -match '^\['){$s=($_.Trim() -ceq ('['+$env:FNAME+']'))}; if(-not $s){$_} }; Set-Content -LiteralPath $env:FCONF -Value $o"
 >>"%FCONF%" echo.
 >>"%FCONF%" echo [%FNAME%]
 >>"%FCONF%" echo ip = %IP%
@@ -349,8 +358,20 @@ if not "%PORT%"=="22" >>"%FCONF%" echo ssh_port = %PORT%
 if /i "%FMAIN:~0,1%"=="y" >>"%FCONF%" echo node_port = 54550
 echo   Added %FNAME% ^(%IP%^) to %FCONF%
 call :fetchlocal demos-fleet.py "%FDIR%\demos-fleet.py" && echo   demos-fleet.py is in %FDIR%
-ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul && echo   Your key logs in as %FUSER%@%IP%
-ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul || echo   ! Your key doesn't log in as %FUSER%@%IP% yet. Set the server up first ^(option 1^).
+ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul && goto :fleetkeyok
+echo   ! Your key doesn't log in as %FUSER%@%IP% yet.
+echo   For a new server, set it up first ^(option 1^). For one that's already set up, save your key now.
+set "ANS=n"
+set /p "ANS=  Save your key there, with %FUSER%'s password? [y/N]: "
+if /i not "%ANS:~0,1%"=="y" goto :fleetkeydone
+echo   ! Careful: 3 wrong passwords in 10 minutes can block your IP for an hour.
+type "%KEY%.pub" | ssh %OPTS% %FUSER%@%IP% "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+ssh %OPTS% -o BatchMode=yes %FUSER%@%IP% true >nul 2>nul && goto :fleetkeyok
+echo   ! It still doesn't log in. Check the IP, port, user and password, then add %FNAME% again ^(option 6^).
+goto :fleetkeydone
+:fleetkeyok
+echo   Your key logs in as %FUSER%@%IP%
+:fleetkeydone
 set "ANS=y"
 set /p "ANS=  Link all your fleet nodes to each other now (they watch each other's block height)? [Y/n]: "
 if /i not "%ANS:~0,1%"=="n" goto :linkfleet
@@ -361,9 +382,6 @@ echo       cd /d "%FDIR%" ^&^& py demos-fleet.py status
 goto :menu
 :badfname
 echo   Use letters, digits, - or _ for the name.
-goto :menu
-:dupfname
-echo   There's already a node called %FNAME% in %FCONF%.
 goto :menu
 
 rem ===================================================================== 6. link my nodes
@@ -666,9 +684,14 @@ exit /b %ERRORLEVEL%
 rem Download %1 from GitHub to %2 on this computer, checked against the signature
 set "FL=%TEMP%\demos-fetch"
 if not exist "%FL%" mkdir "%FL%"
-curl -fsSL --retry 3 -o "%FL%\SHA256SUMS" %RAW%/SHA256SUMS || exit /b 1
-curl -fsSL --retry 3 -o "%FL%\SHA256SUMS.sig" %RAW%/SHA256SUMS.sig || exit /b 1
-curl -fsSL --retry 3 -o "%FL%\%~1" %RAW%/%~1 || exit /b 1
+rem all three from one commit: just after an update, the branch address can serve old and new mixed
+set "REF="
+for /f "delims=" %%c in ('curl -fsS --max-time 15 -H "Accept: application/vnd.github.sha" https://api.github.com/repos/%TOOLS_REPO%/commits/%TOOLS_BRANCH% 2^>nul') do set "REF=%%c"
+if not defined REF set "REF=%TOOLS_BRANCH%"
+set "FRAW=https://raw.githubusercontent.com/%TOOLS_REPO%/%REF%"
+curl -fsSL --retry 3 -o "%FL%\SHA256SUMS" %FRAW%/SHA256SUMS || exit /b 1
+curl -fsSL --retry 3 -o "%FL%\SHA256SUMS.sig" %FRAW%/SHA256SUMS.sig || exit /b 1
+curl -fsSL --retry 3 -o "%FL%\%~1" %FRAW%/%~1 || exit /b 1
 <nul set /p "=demos-tools %TOOLS_SIGNER%" > "%FL%\allowed"
 ssh-keygen -Y verify -f "%FL%\allowed" -I demos-tools -n demos-tools -s "%FL%\SHA256SUMS.sig" < "%FL%\SHA256SUMS" >nul 2>nul || goto :fetchbad
 set "WANT="
