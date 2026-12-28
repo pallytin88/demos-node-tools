@@ -3359,32 +3359,29 @@ cat <<EOF
   Next steps (as $NODE_USER, in a new login so the docker group applies):
 
   1. Log in:            $SSH_CMD
-  2. Settings + peers:  sudo demos-addons configure
-                        Asks for each API key and the peer list from the Demos team,
-                        one by one (skip if you just did it). Launcher option 4 does the same.
-  3. Check settings:    python3 -m json.tool ~/node/demos_peerlist.json   (peer list is valid)
-  4. Start the node:    byobu
+  2. Check settings:    python3 -m json.tool ~/node/demos_peerlist.json   (peer list is valid)
+  3. Start the node:    byobu
                         ~/start-node.sh              (the first start creates the database)
                         Detach with F6. Later restarts: ~/start-node.sh
-  5. Back up identity:  copy ~/node/.demos_identity* off the server (guide 8.2)
-  6. Check it works:    curl -s http://localhost:$NODE_PORT/info | python3 -m json.tool
+  4. Back up identity:  copy ~/node/.demos_identity* off the server (guide 8.2)
+  5. Check it works:    curl -s http://localhost:$NODE_PORT/info | python3 -m json.tool
                         (guide step 4.8 lists the expected output)
 
-  7. Health monitor:    demos-monitor --status        (current state)
+  6. Health monitor:    demos-monitor --status        (current state)
                         demos-monitor --test          (Telegram test message)
                         Settings: nano ~/.demos-monitor.env   (guide 6.7)
-  8. Dashboards:        keep their ports closed; from YOUR computer open a tunnel:
+  7. Dashboards:        keep their ports closed; from YOUR computer open a tunnel:
                         ${SSH_CMD/ssh /ssh -L 3000:localhost:3000 -L 9090:localhost:9090 }
                         then browse http://localhost:3000 (guide 6.6)
-  9. Encrypted swap:    swapon --show   should list /dev/dm-0 (after a reboot at the latest)
- 10. Private ports:     sudo ss -tlnp | grep docker-proxy    every line should show 127.0.0.1
+  8. Encrypted swap:    swapon --show   should list /dev/dm-0 (after a reboot at the latest)
+  9. Private ports:     sudo ss -tlnp | grep docker-proxy    every line should show 127.0.0.1
                         Early filter:  sudo demos-guard status
- 11. Container limits:  systemctl status demos-containers.slice   (memory and CPU used)
- 12. Audit log:         sudo ausearch -k demos_identity -i         (who read or changed the identity)
+ 10. Container limits:  systemctl status demos-containers.slice   (memory and CPU used)
+ 11. Audit log:         sudo ausearch -k demos_identity -i         (who read or changed the identity)
                         sudo aureport --summary                    (overview; guide 8.5)
- 13. Switch version:    stop the node, then: demos-switch BRANCH   (guide 4.10)
- 14. Beta mainnet:      needs a Demos Node NFT. In the launcher, choose 9 "Stake Node NFT".
- 15. Tool updates:      sudo demos-update --status    (where updates come from, last check)
+ 12. Switch version:    stop the node, then: demos-switch BRANCH   (guide 4.10)
+ 13. Beta mainnet:      needs a Demos Node NFT. In the launcher, choose 9 "Stake Node NFT".
+ 14. Tool updates:      sudo demos-update --status    (where updates come from, last check)
                         sudo demos-update             (update now; the node is not touched)
                         A container that must be public (only if the Demos team says so)
                         needs ALL THREE: "0.0.0.0:PORT:PORT" in its compose file,
@@ -3404,9 +3401,8 @@ cat <<EOF
   TO RUN YOUR NODE
 =============================================================================
   1. Log in:                  $SSH_CMD
-  2. Settings and peer list:  sudo demos-addons configure      (before the first start)
-  3. Open a session:          byobu
-  4. Start the node:          ~/start-node.sh
+  2. Open a session:          byobu
+  3. Start the node:          ~/start-node.sh
   Press F6 to leave it running. To check on it:  demos-monitor --status
 =============================================================================
 EOF

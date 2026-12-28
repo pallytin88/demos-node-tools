@@ -163,9 +163,8 @@ pause
 ssh -t %OPTS% %LOGIN%@%IP% "command -v tmux >/dev/null || { echo Installing tmux...; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; tmux new-session -A -s demos-setup '%RUN%; echo; echo Setup finished. Type exit to close this window.; exec bash'"
 echo.
 echo   Back on your computer. To run the node:
-echo     1. Fill in the node settings and peer list: option 4 ^(before the first start^)
-echo     2. Log in as your node user, then run:  byobu
-echo     3. Start the node:  ~/start-node.sh   ^(F6 leaves it running^)
+echo     1. Log in as your node user, then run:  byobu
+echo     2. Start the node:  ~/start-node.sh   ^(F6 leaves it running^)
 goto :end
 
 rem ============================================================== 2. check a node for updates
