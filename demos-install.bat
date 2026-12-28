@@ -494,7 +494,14 @@ set "FLEETACTION=fleetlist"
 call :fleetparse
 set "FLEETACTION="
 set "READY="
+set "DOWN="
 for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :readyone %%a %%b %%c %%d
+if not defined DOWN goto readyshow
+echo.
+echo   *** Beta mainnet node is DOWN:%DOWN% ***
+echo   Log in to it and run:  ~/start-mainnet.sh -d
+powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Beta mainnet node is DOWN: ' + $env:DOWN.Trim(), 'Demos Node Launcher')" >nul 2>nul
+:readyshow
 if not defined READY exit /b 0
 echo.
 echo   *** Ready to stake on node:%READY% ***
@@ -503,7 +510,10 @@ powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [v
 exit /b 0
 
 :readyone
-for /f "delims=" %%r in ('ssh -n -p %4 -o BatchMode^=yes -o ConnectTimeout^=8 -o StrictHostKeyChecking^=accept-new %3@%2 "demos-mainnet status --brief" 2^>nul') do if "%%r"=="READY" call set "READY=%%READY%% %1"
+for /f "delims=" %%r in ('ssh -n -p %4 -o BatchMode^=yes -o ConnectTimeout^=8 -o StrictHostKeyChecking^=accept-new %3@%2 "demos-mainnet status --brief" 2^>nul') do (
+  if "%%r"=="READY" call set "READY=%%READY%% %1"
+  if "%%r"=="DOWN" call set "DOWN=%%DOWN%% %1"
+)
 exit /b 0
 
 :fleetinstall

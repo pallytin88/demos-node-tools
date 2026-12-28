@@ -745,6 +745,12 @@ mainnet() {
       runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
       [[ -z "$(ask "Enter to finish, r to check again:" "")" ]] && break
     done
+    case "$(runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status --brief" 2>/dev/null || true)" in
+      VALIDATING|LEAVING)
+        warn "This node holds a validator seat, so there's nothing to stake or move. Keep it running."
+        return 0 ;;
+      DOWN) warn "The node is not running. Start it as $NODE_USER with:  ~/start-mainnet.sh -d" ;;
+    esac
     if yes_no "See which NFTs in your wallet can stake this node? [y/N]:" n; then
       runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet stake" || true
     fi

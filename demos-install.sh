@@ -519,20 +519,28 @@ link_nodes() {
 # Says which fleet nodes have finished syncing on beta mainnet and aren't validating yet
 ready_check() {
   [[ -z "$LOCAL" ]] || return 0
-  local conf="$HOME/demos-fleet/fleet.conf" nodes name ip user port _np ready="" msg
+  local conf="$HOME/demos-fleet/fleet.conf" nodes name ip user port _np ready="" down="" msg=""
   [[ -f "$conf" ]] || return 0
   nodes=$(fleet_nodes "$conf"); [[ -n "$nodes" ]] || return 0
   while read -r name ip user port _np; do
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || continue
-    if [[ "$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
-             "$user@$ip" 'demos-mainnet status --brief' 2>/dev/null || true)" == READY ]]; then
-      ready="$ready $name"
-    fi
+    case "$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
+             "$user@$ip" 'demos-mainnet status --brief' 2>/dev/null || true)" in
+      READY) ready="$ready $name" ;;
+      DOWN) down="$down $name" ;;
+    esac
   done <<< "$nodes"
-  [[ -n "$ready" ]] || return 0
-  msg="Ready to stake on node:$ready"
-  printf '\n  \033[1;32m*** %s ***\033[0m\n' "$msg"
-  echo "  To take a seat: choose 9, pick that server, and answer y to see your NFTs."
+  [[ -n "$ready$down" ]] || return 0
+  if [[ -n "$down" ]]; then
+    msg="Beta mainnet node is DOWN:$down. "
+    printf '\n  \033[1;31m*** Beta mainnet node is DOWN:%s ***\033[0m\n' "$down"
+    echo "  Log in to it and run:  ~/start-mainnet.sh -d"
+  fi
+  if [[ -n "$ready" ]]; then
+    msg="${msg}Ready to stake on node:$ready"
+    printf '\n  \033[1;32m*** Ready to stake on node:%s ***\033[0m\n' "$ready"
+    echo "  To take a seat: choose 9, pick that server, and answer y to see your NFTs."
+  fi
   if command -v osascript >/dev/null; then
     osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
   elif command -v notify-send >/dev/null; then

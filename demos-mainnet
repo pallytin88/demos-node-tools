@@ -65,6 +65,11 @@ gateway_call() {  # gateway_call MESSAGE KEY VALUE: prints the reply's JSON
   curl -s -m 15 -X POST "$GATEWAY" -H 'Content-Type: application/json' \
     -d "{\"method\":\"nodeCall\",\"params\":[{\"message\":\"$1\",\"data\":{\"$2\":\"$3\"},\"muid\":\"s\"}]}" 2>/dev/null || true
 }
+tunnel_command() {  # tunnel_command PORT: ready to paste on the user's own computer
+  local host
+  host=$(sed -n 's|^EXPOSED_URL=https\{0,1\}://\([^:/]*\).*|\1|p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)
+  echo "ssh -N -L $1:127.0.0.1:$1 $(id -un)@${host:-YOUR-SERVER-IP}"
+}
 seat_status() {  # seat_status ADDRESS: prints none, active, leaving, exited, or nothing if unknown
   gateway_call getValidatorInfo address "$1" | python3 -c 'import json,sys
 r=json.load(sys.stdin)
@@ -171,6 +176,7 @@ pick_nft() {
   local mints=()
   [[ -f "$NODE_DIR/src/features/staking/nft-allowlist.json" ]] || die "This node has no approved NFT list: move it to beta mainnet first."
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
+  if [[ "$(brief_status)" == VALIDATING ]]; then ok "This node already holds a validator seat: nothing to do."; return 0; fi
   echo "  Enter the PUBLIC address of the Solana wallet holding your node NFT."
   echo "  Never type a seed phrase or private key here: nothing on this server needs it."
   read -r -p "  Wallet address: " wallet </dev/tty || return 0
@@ -200,16 +206,36 @@ pick_nft() {
   ok "Chosen: $mint"
   stake_steps "$port" "$mint"
 }
-stake_steps() {  # stake_steps PORT [MINT]
-  printf '\n  Next:\n'
-  echo "    1. Here:  demos-mainnet sign-page   (checks the signing page and shows how to open it)"
-  echo "    2. In the page, connect your wallet, choose ${2:-your NFT} and press Sign proof."
-  echo "    3. Here, the same day, with the signature from the page:"
-  echo "       docker exec demos-node_$1 bun run validator:stake --nft-proof <signature> --rpc $GATEWAY"
-  echo "  Staking makes this a live validator, and an offline validator can stall the network."
-  echo "  \"Confirmation timed out\" isn't a failure: run  demos-mainnet status  before retrying."
-  echo "  To leave:  docker exec demos-node_$1 bun run validator:unstake --rpc $GATEWAY"
-  echo "  then, about 20 blocks later, the same with validator:exit. Stop the node only after that."
+stake_steps() {  # stake_steps PORT MINT: show the signing page, take the pasted result, stake
+  local port="$1" pasted sig yes state code
+  state=$(brief_status)
+  if [[ "$state" != READY ]]; then
+    warn "Not ready to stake yet ($state). Run  demos-mainnet status , and this again once it's synced."
+    return 0
+  fi
+  code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "http://localhost:$port/staking" || true)
+  [[ "$code" == 200 ]] || { warn "The signing page isn't available. Run  demos-mainnet sign-page  to see why."; return 0; }
+  printf '\n  1. On your own computer, in a new window, paste this and leave it running:\n\n'
+  echo "         $(tunnel_command "$port")"
+  printf '\n  2. Open  http://localhost:%s/staking , connect your wallet, choose\n' "$port"
+  echo "         $2"
+  echo "     and press Sign proof."
+  printf '\n  3. Press "Copy command" on that page, paste it below and press Enter.\n'
+  echo "     (The signature on its own works too. Enter alone stops here.)"
+  read -r -p "  Paste: " pasted </dev/tty || return 0
+  [[ -n "$pasted" ]] || return 0
+  sig=$(grep -oE '[1-9A-HJ-NP-Za-km-z]+' <<< "$pasted" | awk 'length>=80 && length<=90' | head -n1 || true)
+  [[ -n "$sig" ]] || die "No signature found in what you pasted. Copy it from the page again, then run  demos-mainnet stake"
+  echo
+  warn "Staking makes this a live validator. Keep this server online: an offline one can stall the network."
+  read -r -p "  Type STAKE to continue: " yes </dev/tty || return 0
+  [[ "$yes" == STAKE ]] || { echo "  Stopped. Nothing was staked."; return 0; }
+  docker exec "demos-node_$port" bun run validator:stake --nft-proof "$sig" --rpc "$GATEWAY" \
+    || warn "The stake command reported a problem (see above)."
+  echo "  Checking the seat..."
+  sleep 10
+  show_status
+  echo "  If it doesn't say Validating yet, wait a minute and run  demos-mainnet status  before retrying."
 }
 if [[ "${1:-}" == stake ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
@@ -226,7 +252,7 @@ sign_page() {
   code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "http://localhost:$port/staking" || true)
   case "$code" in
     200) ok "The signing page is open. On your own computer, in a new window, leave this running:"
-         echo "      ssh -N -L $port:127.0.0.1:$port $(id -un)@<this server's IP>"
+         echo "      $(tunnel_command "$port")"
          echo "  Then open  http://localhost:$port/staking  in your browser." ;;
     404) ok "This node already holds a validator seat, so there is nothing to sign." ;;
     403|503) warn "This node runs a version from before the signing page fix (or can't reach the gateway)."

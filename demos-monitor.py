@@ -78,6 +78,20 @@ def node_call(base, message):
     return reply.get("response")
 
 
+def health_ready(base):
+    """The node's own readiness from /health (it answers 503 with the same body when not
+    ready), or None if unknown."""
+    try:
+        try:
+            body = http_json(base + "/health")
+        except urllib.error.HTTPError as err:
+            body = json.loads(err.read().decode("utf-8"))
+        ready = body.get("ready")
+    except (urllib.error.URLError, OSError, ValueError, AttributeError):
+        return None
+    return ready if isinstance(ready, bool) else None
+
+
 def node_info(base):
     """A node's /info. Mainnet nodes refuse it without a gateway (403), so the same
     facts are then read through the calls they still answer."""
@@ -91,7 +105,9 @@ def node_info(base):
     me = http_json(base + "/publickey")
     peers = node_call(base, "getPeerlist")
     entry = next((p for p in peers if p.get("identity") == me), {})
-    entry = dict(entry, identity=me, sync=dict(entry.get("sync") or {}, block=block))
+    # The "ready" flag in the peer list stays false for a healthy mainnet node: ask /health instead
+    entry = dict(entry, identity=me, sync=dict(entry.get("sync") or {}, block=block),
+                 status=dict(entry.get("status") or {}, ready=health_ready(base)))
     return {"identity": me, "version": "?",
             "connectionString": (entry.get("connection") or {}).get("string", ""),
             "peerlist": [entry] + [p for p in peers if p.get("identity") != me]}
@@ -279,6 +295,9 @@ def main():
     if problems and (changed or reminder):
         text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in problems)
         text += "\n\n" + "\n".join(summary)
+        if ":5455" in cfg["NODE_URL"] and any(s.startswith("Node: DOWN") for s in summary):
+            text += ("\n\nMainnet nodes don't restart by themselves. On the server run:  ~/start-mainnet.sh -d"
+                     "\nIf it holds a validator seat, do it soon: an offline validator can stall the network.")
         if send_telegram(cfg, text):
             state["last_alert"] = now
     elif not problems and previous:
