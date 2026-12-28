@@ -1394,10 +1394,27 @@ show_status() {
     *) warn "Couldn't check the validator seat." ;;
   esac
 }
+brief_status() {  # one word for the launcher and monitor: NA DOWN SYNCING SYNCED READY VALIDATING LEAVING
+  local port url mine net address
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)
+  [[ "$port" == 5455* ]] || { echo NA; return 0; }
+  url="http://localhost:$port"
+  mine=$(height_of "$url")
+  [[ -n "$mine" ]] || { echo DOWN; return 0; }
+  net=$(network_height)
+  [[ -n "$net" ]] && (( net - mine <= 5 )) || { echo SYNCING; return 0; }
+  address=$(curl -s -m 8 "$url/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
+  case "$(seat_status "$port" "$address")" in
+    none|exited) echo READY ;;
+    active) echo VALIDATING ;;
+    leaving) echo LEAVING ;;
+    *) echo SYNCED ;;
+  esac
+}
 if [[ "${1:-}" == status ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
-  show_status
+  if [[ "${2:-}" == --brief ]]; then brief_status; else show_status; fi
   exit 0
 fi
 
@@ -1798,6 +1815,7 @@ Settings live in ~/.demos-monitor.env (KEY=VALUE lines). See the guide, section 
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -1987,6 +2005,21 @@ def check(cfg, state, now):
     return problems, summary
 
 
+def ready_to_stake(cfg, state):
+    """True once, when a mainnet node is synced and holds no validator seat."""
+    tool = "/usr/local/bin/demos-mainnet"
+    if state.get("ready_sent") or ":5455" not in cfg["NODE_URL"] or not os.path.exists(tool):
+        return False
+    try:
+        word = subprocess.run([tool, "status", "--brief"], capture_output=True, text=True,
+                              timeout=90).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if word in ("VALIDATING", "LEAVING"):
+        state["ready_sent"] = True   # already staked: nothing to announce
+    return word == "READY"
+
+
 def main():
     cfg = load_config()
     args = sys.argv[1:]
@@ -2041,6 +2074,11 @@ def main():
     elif not problems and previous:
         send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
         state["last_alert"] = now
+
+    if ready_to_stake(cfg, state):
+        state["ready_sent"] = send_telegram(
+            cfg, f"🟢 Demos node {name} is synced on beta mainnet and ready to stake.\n"
+                 "Staking needs the Demos team's OmniPoint gateway address: get it before you sign.")
 
     state["problems"] = problems
     save_state(cfg["STATE_FILE"], state)
