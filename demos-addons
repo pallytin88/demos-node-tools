@@ -1066,6 +1066,9 @@ Keys inside node-keys.tar.gz.enc:
 $list
 CURRENT-node-key $cur
 
+The easy way: in the launcher choose 12 (Restore from a backup), then a for the node key or s for
+the SSH key. By hand:
+
 OPEN THE BACKUP (copy node-keys.tar.gz.enc to a Linux or Mac machine; it asks for your passphrase):
   mkdir -m 700 keys
   openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in node-keys.tar.gz.enc | tar -xz -C keys

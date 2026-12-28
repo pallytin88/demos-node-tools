@@ -581,7 +581,10 @@ set "HAVE="
 set "WANT="
 if exist "%KEY%.pub" for /f "usebackq tokens=2" %%k in ("%KEY%.pub") do set "HAVE=%%k"
 for /f "usebackq tokens=2" %%k in ("%BDIR%\ssh\id_ed25519.pub") do set "WANT=%%k"
-if "%HAVE%"=="%WANT%" goto :restoresame
+if not "%HAVE%"=="%WANT%" goto :restorediffers
+if exist "%KEY%" goto :restoresame
+goto :restorecopy
+:restorediffers
 echo   ! This computer already has a different SSH key. Servers that only know it would stop accepting you.
 set "ANS=n"
 set /p "ANS=  Replace it with the one from the backup? The current one is kept under another name. [y/N]: "

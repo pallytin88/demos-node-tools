@@ -691,10 +691,12 @@ restore_ssh_key() {  # on this computer only
   local src="$BDIR/ssh/$(basename "$KEY")" old
   [[ -f "$src" && -f "$src.pub" ]] || { warn "That backup has no SSH key."; return 0; }
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-  if [[ -f "$KEY.pub" ]] && [[ "$(awk '{print $2}' "$KEY.pub")" == "$(awk '{print $2}' "$src.pub")" ]]; then
+  local same=""
+  [[ -f "$KEY.pub" ]] && [[ "$(awk '{print $2}' "$KEY.pub")" == "$(awk '{print $2}' "$src.pub")" ]] && same=yes
+  if [[ -n "$same" && -f "$KEY" ]]; then
     ok "This computer already has that SSH key."
   else
-    if [[ -f "$KEY" || -f "$KEY.pub" ]]; then
+    if [[ -z "$same" ]] && [[ -f "$KEY" || -f "$KEY.pub" ]]; then
       warn "This computer already has a different SSH key. Servers that only know it would stop accepting you."
       yes_no "Replace it with the one from the backup? The current one is kept under another name. [y/N]:" n \
         || { ok "Your SSH key was left as it is."; restore_fleet; return 0; }
