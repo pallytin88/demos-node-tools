@@ -229,6 +229,7 @@ else unset_env EXPECTED_GENESIS_BLOCK_HASH; fi
 # verified file both on the host (node-doctor) and inside the container (/app/data/genesis.json).
 set_env DEMOS_GENESIS_FILE data/genesis.json
 unset_env DEMOS_SNAPSHOT_DIR; unset_env SUDO_PUBKEY
+set_env COMPOSE_PROFILES ""    # no monitoring or notary containers on a mainnet validator (INSTALL.md)
 set_env TLSNOTARY_ENABLED false
 set_env TLSNOTARY_BIND 127.0.0.1
 for k in WHITELISTED_IPS HELIUS_API_KEY VALIDATOR_SOLANA_RPCS; do [[ -n "${!k}" ]] && set_env "$k" "${!k}"; done
