@@ -868,7 +868,7 @@ mainnet() {
   [[ -n "$old_id" ]] && env_set "$conf" IDENTITY_FILE "$old_id"
   ok "Latest beta mainnet settings from the Demos team are in $seed (no API keys needed)"
   echo
-  if yes_no "Keep this node's current identity (its address stays the same)? [Y/n]:" y; then
+  if yes_no "Keep this node's current identity (its address stays the same)? REQUIRED FOR STABILISATION BRANCH NODES [Y/n]:" y; then
     env_set "$conf" IDENTITY_FILE ""
   else
     prompt_value "$conf" IDENTITY_FILE "Path to the identity file the Demos team gave you, on this server." plain
