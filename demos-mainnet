@@ -6,7 +6,7 @@
 #   demos-mainnet --check ~/mainnet.conf  check the file and the release, change nothing
 #   demos-mainnet status                  after the move: running, syncing, synced or validating
 #   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
-#   demos-mainnet sign-page               open the NFT signing page to your computer (Ctrl+C stops)
+#   demos-mainnet sign-page               check the NFT signing page and show how to open it
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -34,8 +34,9 @@ hex64() { [[ "$1" =~ ^(0x)?[0-9a-fA-F]{64}$ ]]; }
 strip0x() { echo "${1#0x}" | tr 'A-F' 'a-f'; }
 
 # ----------------------------------------------------------------------------- status
-# Read-only. Mainnet nodes answer only a few calls without a gateway; block height, peer list and
-# public key are among them. The validator seat is read from inside the node's own container.
+# Read-only. Mainnet nodes refuse user calls sent to them directly, so seats are asked of the
+# network's gateway (the Demos team's address for validator commands).
+GATEWAY="https://omnipoint.demos.network/rpc"
 rpc_call() {  # rpc_call URL MESSAGE: prints the reply's JSON
   curl -s -m 8 -X POST "$1" -H 'Content-Type: application/json' \
     -d "{\"method\":\"nodeCall\",\"params\":[{\"message\":\"$2\",\"data\":{},\"muid\":\"s\"}]}" 2>/dev/null || true
@@ -60,9 +61,16 @@ for v in json.load(open(sys.argv[1])).values():
   (( best > 0 )) && echo "$best"
   return 0
 }
-seat_status() {  # seat_status PORT ADDRESS: prints none, active, leaving, exited, or nothing if unknown
-  docker exec -e A="$2" -e P="$1" "demos-node_$1" bun -e 'const r = await (await fetch("http://127.0.0.1:" + process.env.P, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({method: "nodeCall", params: [{message: "getValidatorInfo", data: {address: process.env.A}, muid: "s"}]})})).json();
-if (r.result === 200) console.log(r.response === null ? "none" : ({"2": "active", "3": "leaving", "0": "exited"}[String(r.response.status)] ?? ""))' 2>/dev/null || true
+gateway_call() {  # gateway_call MESSAGE KEY VALUE: prints the reply's JSON
+  curl -s -m 15 -X POST "$GATEWAY" -H 'Content-Type: application/json' \
+    -d "{\"method\":\"nodeCall\",\"params\":[{\"message\":\"$1\",\"data\":{\"$2\":\"$3\"},\"muid\":\"s\"}]}" 2>/dev/null || true
+}
+seat_status() {  # seat_status ADDRESS: prints none, active, leaving, exited, or nothing if unknown
+  gateway_call getValidatorInfo address "$1" | python3 -c 'import json,sys
+r=json.load(sys.stdin)
+if r.get("result")==200:
+    v=r["response"]
+    print("none" if v is None else {"2":"active","3":"leaving","0":"exited"}.get(str(v.get("status")),""))' 2>/dev/null || true
 }
 show_status() {
   local port url mine net behind pct address seat names
@@ -93,12 +101,11 @@ show_status() {
   address=$(curl -s -m 8 "$url/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
   [[ "$address" =~ ^0x[0-9a-fA-F]{64}$ ]] || { warn "Couldn't read this node's address, so the validator seat wasn't checked."; return 0; }
   echo "  Node address: $address"
-  seat=$(seat_status "$port" "$address")
+  seat=$(seat_status "$address")
   case "$seat" in
     active) ok "Validating: this node holds a validator seat" ;;
     leaving) warn "Leaving: unstake requested, still holding its seat" ;;
-    none|exited) echo "  Not a validator. Staking has to go through an OmniPoint gateway: get its address from"
-                 echo "  the Demos team BEFORE you sign anything (a signature expires after a day)." ;;
+    none|exited) echo "  Not a validator yet. To take a seat:  demos-mainnet stake" ;;
     *) warn "Couldn't check the validator seat." ;;
   esac
 }
@@ -112,7 +119,7 @@ brief_status() {  # one word for the launcher and monitor: NA DOWN SYNCING SYNCE
   net=$(network_height)
   [[ -n "$net" ]] && (( net - mine <= 5 )) || { echo SYNCING; return 0; }
   address=$(curl -s -m 8 "$url/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
-  case "$(seat_status "$port" "$address")" in
+  case "$(seat_status "$address")" in
     none|exited) echo READY ;;
     active) echo VALIDATING ;;
     leaving) echo LEAVING ;;
@@ -151,12 +158,16 @@ for mint in sorted(held & allowed):
     print(mint)
 PY
 }
-seat_of_mint() {  # seat_of_mint PORT MINT: the address holding a seat with it, "free", or nothing if unknown
-  docker exec -e M="$2" -e P="$1" "demos-node_$1" bun -e 'const r = await (await fetch("http://127.0.0.1:" + process.env.P, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({method: "nodeCall", params: [{message: "getValidatorByMint", data: {mint: process.env.M}, muid: "s"}]})})).json();
-if (r.result === 200) console.log(r.response && r.response.address ? r.response.address : "free")' 2>/dev/null || true
+seat_of_mint() {  # seat_of_mint MINT: the address holding a seat with it, "free", or nothing if unknown
+  gateway_call getValidatorByMint mint "$1" | python3 -c 'import json,sys
+r=json.load(sys.stdin)
+if r.get("result")==200:
+    v=r["response"]
+    if v is None: print("free")
+    elif v.get("address"): print(v["address"])' 2>/dev/null || true
 }
 pick_nft() {
-  local port wallet found mint seat mine="" n=0 pick gateway
+  local port wallet found mint seat mine="" n=0 pick
   local mints=()
   [[ -f "$NODE_DIR/src/features/staking/nft-allowlist.json" ]] || die "This node has no approved NFT list: move it to beta mainnet first."
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
@@ -174,7 +185,7 @@ pick_nft() {
   echo "  Approved node NFTs in this wallet (each one backs one node):"
   while read -r mint; do
     n=$((n + 1)); mints+=("$mint")
-    seat=$(seat_of_mint "$port" "$mint")
+    seat=$(seat_of_mint "$mint")
     case "$seat" in
       free) seat="free" ;;
       "") seat="seat not checked" ;;
@@ -187,81 +198,40 @@ pick_nft() {
   [[ "$pick" =~ ^[0-9]+$ ]] && (( pick >= 1 && pick <= n )) || return 0
   mint="${mints[$((pick - 1))]}"
   ok "Chosen: $mint"
-  echo
-  echo "  Signing and staking need the Demos team's OmniPoint gateway address."
-  read -r -p "  Gateway address (Enter if you don't have it): " gateway </dev/tty || return 0
-  if [[ -z "$gateway" ]]; then
-    warn "Don't sign yet: a signature costs a fee, expires after a day, and can't be staked without the gateway."
-    return 0
-  fi
-  [[ "$gateway" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || die "That isn't a web address."
-  printf '\n  Next, by hand (these steps have not been run for real yet):\n'
-  echo "    1. Here:  demos-mainnet sign-page   (it tells you what to run on your own computer)"
-  echo "    2. In the page, connect the wallet, choose $mint and press Sign proof."
-  echo "    3. Here, in another window:  cd ~/node && bun install --frozen-lockfile"
-  echo "              bun run validator:stake --nft-proof <signature> --rpc $gateway"
-  echo "  Staking makes this a live validator. To leave: validator:unstake, then validator:exit."
+  stake_steps "$port" "$mint"
 }
-if [[ "${1:-}" == stake ]]; then
-  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
-  for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
-  pick_nft
-  exit 0
-fi
+stake_steps() {  # stake_steps PORT [MINT]
+  printf '\n  Next:\n'
+  echo "    1. Here:  demos-mainnet sign-page   (checks the signing page and shows how to open it)"
+  echo "    2. In the page, connect your wallet, choose ${2:-your NFT} and press Sign proof."
+  echo "    3. Here, the same day, with the signature from the page:"
+  echo "       docker exec demos-node_$1 bun run validator:stake --nft-proof <signature> --rpc $GATEWAY"
+  echo "  Staking makes this a live validator, and an offline validator can stall the network."
+  echo "  \"Confirmation timed out\" isn't a failure: run  demos-mainnet status  before retrying."
+  echo "  To leave:  docker exec demos-node_$1 bun run validator:unstake --rpc $GATEWAY"
+  echo "  then, about 20 blocks later, the same with validator:exit. Stop the node only after that."
+}
 sign_page() {
-  # A Docker node refuses /staking from this server itself (it arrives from Docker's network, not
-  # from the node's own loopback). This passes only the /staking paths through the node's container,
-  # listens only on this server, and runs only until you press Ctrl+C.
-  local port bridge names
+  local port names code
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)
   [[ "$port" == 5455* ]] || die "This node isn't on beta mainnet yet."
   names=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
   grep -qx "demos-node_$port" <<< "$names" || die "The node isn't running. Start it first:  ~/start-mainnet.sh"
-  bridge=$((port + 10))
-  echo "  Leave this running. On your own computer, in a new window:"
-  echo "      ssh -N -L $port:127.0.0.1:$bridge $(id -un)@<this server's IP>"
-  echo "  Then open  http://localhost:$port/staking  in your browser. Press Ctrl+C here when you're done."
-  CONTAINER="demos-node_$port" NODE_PORT="$port" BRIDGE="$bridge" exec python3 -c '
-import base64, json, os, subprocess
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-JS = """const i = JSON.parse(process.env.R), body = i.method === "POST" ? await Bun.stdin.bytes() : undefined;
-const r = await fetch("http://127.0.0.1:" + i.port + i.path, {method: i.method, headers: i.type ? {"Content-Type": i.type} : {}, body});
-console.log(JSON.stringify({status: r.status, headers: [...r.headers], body: Buffer.from(await r.arrayBuffer()).toString("base64")}))"""
-class Page(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def forward(self):
-        path = self.path.split("?")[0]
-        if path not in ("/staking", "/staking/rpc", "/staking/submit"):
-            return self.send_error(404)
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > 65536:
-            return self.send_error(413)
-        info = {"method": self.command, "port": os.environ["NODE_PORT"], "path": path, "type": self.headers.get("Content-Type")}
-        try:
-            out = subprocess.run(["docker", "exec", "-i", "-e", "R=" + json.dumps(info), os.environ["CONTAINER"], "bun", "-e", JS],
-                                 input=self.rfile.read(length), capture_output=True, timeout=60, check=True).stdout
-            reply = json.loads(out)
-        except Exception:
-            return self.send_error(502, "The node did not answer")
-        data = base64.b64decode(reply["body"])
-        self.send_response(reply["status"])
-        for k, v in reply["headers"]:
-            if k.lower() not in ("content-length", "content-encoding", "transfer-encoding", "connection", "date", "server"):
-                self.send_header(k, v)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-    do_GET = do_POST = forward
-server = ThreadingHTTPServer(("127.0.0.1", int(os.environ["BRIDGE"])), Page)
-try:
-    server.serve_forever()
-except KeyboardInterrupt:
-    print("\n  Signing page closed.")
-'
+  code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "http://localhost:$port/staking" || true)
+  case "$code" in
+    200) ok "The signing page is open. On your own computer, in a new window, leave this running:"
+         echo "      ssh -N -L $port:127.0.0.1:$port $(id -un)@<this server's IP>"
+         echo "  Then open  http://localhost:$port/staking  in your browser." ;;
+    404) ok "This node already holds a validator seat, so there is nothing to sign." ;;
+    403|503) warn "This node runs a version from before the signing page fix (or can't reach the gateway)."
+         echo "  Update it: stop the node (Ctrl+C in its byobu window), then run:"
+         echo "      cd ~/node && git pull --ff-only && ./run --docker --port $port build && ~/start-mainnet.sh -d" ;;
+    *) warn "The signing page didn't answer (code ${code:-none}). The node may still be starting." ;;
+  esac
 }
 if [[ "${1:-}" == sign-page ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
-  for c in python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+  for c in curl docker; do command -v "$c" >/dev/null || die "$c is missing"; done
   sign_page
   exit 0
 fi

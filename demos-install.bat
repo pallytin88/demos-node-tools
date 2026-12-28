@@ -498,7 +498,7 @@ for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :readyone %%a %%b %%c
 if not defined READY exit /b 0
 echo.
 echo   *** Ready to stake on node:%READY% ***
-echo   Get the OmniPoint gateway address from the Demos team before you sign anything.
+echo   To take a seat: choose 9, pick that server, and answer y to see your NFTs.
 powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Ready to stake on node: ' + $env:READY.Trim(), 'Demos Node Launcher')" >nul 2>nul
 exit /b 0
 

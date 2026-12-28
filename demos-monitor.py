@@ -288,7 +288,7 @@ def main():
     if ready_to_stake(cfg, state):
         state["ready_sent"] = send_telegram(
             cfg, f"🟢 Demos node {name} is synced on beta mainnet and ready to stake.\n"
-                 "Staking needs the Demos team's OmniPoint gateway address: get it before you sign.")
+                 "To take a seat, run on the server:  demos-mainnet stake")
 
     state["problems"] = problems
     save_state(cfg["STATE_FILE"], state)

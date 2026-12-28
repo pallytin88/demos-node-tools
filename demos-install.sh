@@ -532,7 +532,7 @@ ready_check() {
   [[ -n "$ready" ]] || return 0
   msg="Ready to stake on node:$ready"
   printf '\n  \033[1;32m*** %s ***\033[0m\n' "$msg"
-  echo "  Get the OmniPoint gateway address from the Demos team before you sign anything."
+  echo "  To take a seat: choose 9, pick that server, and answer y to see your NFTs."
   if command -v osascript >/dev/null; then
     osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
   elif command -v notify-send >/dev/null; then
