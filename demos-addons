@@ -765,6 +765,11 @@ mainnet() {
     warn "Beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
     echo "  Only continue if the Demos team has told you that your node can join now."
     [[ "$(ask "Type JOIN to continue (anything else cancels):" "")" == JOIN ]] || { echo "  Cancelled. Nothing was changed."; return 0; }
+  elif ! { [[ -f "$NODE_DIR/.env" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; }; then
+    echo "  To stake, you need an approved Demos Node NFT in a Solana wallet. Each NFT backs one node."
+    echo "  This stops your testnet node and moves it to beta mainnet. Once it has synced,"
+    echo "  choose this option again to stake your NFT."
+    yes_no "Move this node to beta mainnet? [y/N]:" n || { echo "  Cancelled. Nothing was changed."; return 0; }
   fi
 
   local seed="$USER_HOME/demos-seed" conf old_helius="" old_rpcs="" old_ips="" old_id=""
@@ -827,6 +832,7 @@ mainnet() {
   echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
   echo "  The first start builds the Docker image, which takes several minutes."
   echo "  Check progress any time: choose this option again, or run  demos-mainnet status"
+  echo "  Once it says Synced, choose this option again to stake your NFT."
   echo "  In your fleet, set  node_port = 54550  for this node. To go back: demos-switch rollback"
   return 0
 }
