@@ -1023,6 +1023,10 @@ backup() {
   port="$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1 || true)"
   live="$(curl -s -m 8 "http://localhost:${port:-54550}/publickey" 2>/dev/null | tr -d '"[:space:]' || true)"
   if [[ "$live" =~ ^0x[0-9a-fA-F]{64}$ ]]; then src="the running node"
+  elif v="demos_node_state_${port:-54550}/.demos_identity"; [[ -s "$stage/$v" ]]; then
+    # stopped Docker node: it starts from the key in its volume (no publickey_ file in ~/node)
+    current="$v"; cp "$stage/$v" "$stage/CURRENT-node-key"
+    src="the node's Docker volume"; live="$(key_address "$stage/$v")"
   else
     f="$(ls -t "$NODE_DIR"/publickey_ed25519_0x* "$NODE_DIR"/publickey_0x* 2>/dev/null | head -n1 || true)"
     live="${f##*_}"
@@ -1036,7 +1040,7 @@ backup() {
     if [[ -n "$live" && "$a" == "$live" && -z "$current" ]]; then current="$rel"; cp "$f" "$stage/CURRENT-node-key"; fi
   done < <(find "$stage" -mindepth 2 -type f | sort)
   printf '%s' "$list"
-  if [[ -n "$current" ]]; then ok "The key in use ($src: $live) is saved as CURRENT-node-key"
+  if [[ -n "$current" ]]; then ok "The key in use ($src: ${live:-address not worked out}) is saved as CURRENT-node-key"
   else warn "Couldn't tell which key is in use (node address: ${live:-unknown}). All of them are in the backup."; fi
 
   echo "  Choose a passphrase for the backup (at least 8 characters; nothing shows as you type)."
@@ -1051,8 +1055,9 @@ backup() {
   (umask 077; tar -C "$stage" -czf - . | BK_PASS="$p1" openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BK_PASS -out "$out")
   BK_PASS="$p1" openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BK_PASS -in "$out" | tar -tzf - >/dev/null \
     || { rm -f "$out"; die "The backup didn't read back correctly. Nothing was saved."; }
-  local cur="was not set: compare the addresses above with your node address"
-  [[ -z "$current" ]] || cur="is a copy of $current"
+  local cur="was not set: compare the addresses above with your node address" pick="keys/CURRENT-node-key"
+  if [[ -n "$current" ]]; then cur="is a copy of $current"
+  else pick="keys/THE-FILE-FOR-YOUR-ADDRESS   (pick it from the list above)"; fi
   (umask 077; cat > "$note" <<EOF
 Demos node key backup, made $(date -u '+%Y-%m-%d %H:%M UTC')
 
@@ -1068,7 +1073,7 @@ OPEN THE BACKUP (copy node-keys.tar.gz.enc to a Linux or Mac machine; it asks fo
 
 PUT THE KEY ON A NODE:
   1. Stop the node. Never run the same key on two servers at once.
-  2. install -m 600 keys/CURRENT-node-key ~/node/.demos_identity
+  2. install -m 600 $pick ~/node/.demos_identity
   3. Start it:  ~/start-mainnet.sh
      If it says ~/node/.demos_identity and the one in the Docker volume differ, run the command
      it prints to move the volume's key aside, then start it again.
