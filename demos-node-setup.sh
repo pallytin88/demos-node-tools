@@ -2002,7 +2002,10 @@ info "7/7  Start script, monitor and pre-flight check"
 cat > "$HOME/start-mainnet.sh" <<EOF
 #!/bin/bash
 # Starts the beta mainnet node in Docker (Demos team's command). Run inside byobu; Ctrl+C stops it.
+# Builds the image from the code in ~/node first (quick when nothing changed): ./run alone would
+# reuse an image already on this server, even one built from another network's code.
 cd ~/node || exit 1
+case "\${1:--d}" in -d) ./run --docker --port $NODE_PORT build || exit 1 ;; esac
 exec ./run --docker --port $NODE_PORT "\$@"
 EOF
 chmod 755 "$HOME/start-mainnet.sh"
