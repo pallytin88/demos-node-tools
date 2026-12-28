@@ -37,6 +37,20 @@ yes_no() { local r; read -r -p "  $1 [y/N]: " r </dev/tty; [[ "$r" == [yY]* ]]; 
 hex64() { [[ "$1" =~ ^(0x)?[0-9a-fA-F]{64}$ ]]; }
 strip0x() { echo "${1#0x}" | tr 'A-F' 'a-f'; }
 
+# No API key is needed: the node has free public Solana servers built in. A key that Helius
+# rejects is worse than none (the signing page shows "401 Unauthorized"), so it gets switched off.
+restart_first() { echo "  Restart the node to apply it: Ctrl+C in its byobu window, then ~/start-mainnet.sh. Once it says Synced, run this again."; }
+drop_bad_helius() {  # drop_bad_helius ENVFILE: true if it switched off a rejected key
+  local key code
+  key="$(sed -n 's/^HELIUS_API_KEY=//p' "$1" 2>/dev/null | tail -n1 | tr -d "\"' \r")"
+  [[ -n "$key" ]] || return 1
+  code="$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://mainnet.helius-rpc.com/?api-key=$key" \
+    -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null || true)"
+  [[ "$code" == 401 || "$code" == 403 ]] || return 1
+  sed -i 's/^HELIUS_API_KEY=/# rejected by Helius, not used: HELIUS_API_KEY=/' "$1"
+  warn "The Helius key in the node's settings is rejected by Helius, so it was switched off (none is needed)."
+}
+
 # ----------------------------------------------------------------------------- status
 # Read-only. Mainnet nodes refuse user calls sent to them directly, so seats are asked of the
 # network's gateway (the Demos team's address for validator commands).
@@ -136,15 +150,12 @@ brief_status() {  # one word for the launcher and monitor: NA DOWN SYNCING SYNCE
   esac
 }
 eligible_nfts() {  # eligible_nfts WALLET: one approved NFT mint per line, from the wallet's holdings
-  local key=""
-  key=$(sed -n 's/^HELIUS_API_KEY=//p' "$NODE_DIR/.env" 2>/dev/null | tail -n1 | tr -d "\"' \r")
-  HELIUS="$key" python3 - "$1" "$NODE_DIR/src/features/staking/nft-allowlist.json" <<'PY'
+  python3 - "$1" "$NODE_DIR/src/features/staking/nft-allowlist.json" <<'PY'
 import json, os, sys, urllib.request
 owner, listfile = sys.argv[1], sys.argv[2]
 allowed = set(json.load(open(listfile))["mints"])
-urls = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"]
-if os.environ.get("HELIUS"):
-    urls.insert(0, "https://mainnet.helius-rpc.com/?api-key=" + os.environ["HELIUS"])
+urls = ["https://api.mainnet-beta.solana.com", "https://api.mainnet.solana.com",
+        "https://solana-mainnet.gateway.tatum.io", "https://solana-rpc.publicnode.com"]   # the node's own free list
 def accounts(program):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTokenAccountsByOwner",
                        "params": [owner, {"programId": program}, {"encoding": "jsonParsed"}]}).encode()
@@ -181,6 +192,7 @@ pick_nft() {
   [[ -f "$NODE_DIR/src/features/staking/nft-allowlist.json" ]] || die "This node has no approved NFT list: move it to beta mainnet first."
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
   if [[ "$(brief_status)" == VALIDATING ]]; then ok "This node already holds a validator seat: nothing to do."; return 0; fi
+  if drop_bad_helius "$NODE_DIR/.env"; then restart_first; return 0; fi
   echo "  Enter the PUBLIC address of the Solana wallet holding your node NFT."
   echo "  Never type a seed phrase or private key here: nothing on this server needs it."
   read -r -p "  Wallet address: " wallet </dev/tty || return 0
@@ -254,6 +266,7 @@ sign_page() {
   [[ "$port" == 5455* ]] || die "This node isn't on beta mainnet yet."
   names=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
   grep -qx "demos-node_$port" <<< "$names" || die "The node isn't running. Start it first:  ~/start-mainnet.sh"
+  if drop_bad_helius "$NODE_DIR/.env"; then restart_first; return 0; fi
   code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "http://localhost:$port/staking" || true)
   case "$code" in
     200) ok "The signing page is open. On your own computer, in a new window, leave this running:"
@@ -365,7 +378,6 @@ if [[ -n "$VALIDATOR_SOLANA_RPCS" ]]; then
   IFS=',' read -ra _rpcs <<< "${VALIDATOR_SOLANA_RPCS// /}"
   for r in "${_rpcs[@]}"; do [[ "$r" =~ ^https?://[^[:space:]]+$ ]] || die "VALIDATOR_SOLANA_RPCS entry is not a URL: $r"; done
 fi
-[[ -z "$HELIUS_API_KEY" ]] && warn "No HELIUS_API_KEY: the Demos team recommends your own (public Solana RPCs rate-limit)."
 
 cd "$NODE_DIR"
 OLD_URL="$(grep -E '^EXPOSED_URL=' .env 2>/dev/null | tail -n1 | cut -d= -f2- | sed 's/^"//; s/"$//')"
@@ -539,8 +551,8 @@ unset_env() { grep -vE "^$1=" .env > .env.tmp || true; mv .env.tmp .env; }
 # The testnet .env is in the backup (demos-switch rollback restores it); your own keys move over.
 if [[ -f .env.example ]]; then
   CARRY=()
-  for k in HELIUS_API_KEY GITHUB_TOKEN ETHERSCAN_API_KEY WHITELISTED_IPS WHITELISTED_KEYS \
-           VALIDATOR_SOLANA_RPCS TWITTER_USERNAME TWITTER_PASSWORD TWITTER_EMAIL DISCORD_API_URL \
+  for k in GITHUB_TOKEN ETHERSCAN_API_KEY WHITELISTED_IPS WHITELISTED_KEYS \
+           TWITTER_USERNAME TWITTER_PASSWORD TWITTER_EMAIL DISCORD_API_URL \
            DISCORD_BOT_TOKEN GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET HUMAN_PASSPORT_API_KEY HUMAN_PASSPORT_SCORER_ID; do
     v="$( [[ -f "$OLD_ENV" ]] && sed -n "s/^$k=//p" "$OLD_ENV" | tail -n1 || true)"
     [[ -n "$v" ]] && CARRY+=("$k=$v")
@@ -569,7 +581,7 @@ unset_env DEMOS_SNAPSHOT_DIR; unset_env SUDO_PUBKEY
 set_env COMPOSE_PROFILES ""    # no monitoring or notary containers on a mainnet validator (INSTALL.md)
 set_env TLSNOTARY_ENABLED false
 set_env TLSNOTARY_BIND 127.0.0.1
-for k in WHITELISTED_IPS HELIUS_API_KEY VALIDATOR_SOLANA_RPCS; do [[ -n "${!k}" ]] && set_env "$k" "${!k}"; done
+[[ -n "$WHITELISTED_IPS" ]] && set_env WHITELISTED_IPS "$WHITELISTED_IPS"   # no API keys or custom RPCs: the node has public ones built in
 chmod 600 .env
 for f in .env.local .env.production .env.development; do
   [[ -e "$f" ]] && { mv "$f" "$BACKUP/"; warn "Moved $f to the backup (it would override .env)"; }

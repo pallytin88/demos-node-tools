@@ -756,7 +756,6 @@ configure() {
   fi
   echo
   echo "  For each setting, type the value and press Enter. Enter alone keeps what's there."
-  grep -q '^HELIUS_API_KEY=' "$env" && prompt_value "$env" HELIUS_API_KEY "Solana RPC key, recommended. Free at helius.dev (sign up, copy the API key)." secret
   grep -q '^GITHUB_TOKEN=' "$env" && prompt_value "$env" GITHUB_TOKEN "GitHub token, optional (github.com/settings/tokens; no permissions needed)." secret
   grep -q '^ETHERSCAN_API_KEY=' "$env" && prompt_value "$env" ETHERSCAN_API_KEY "Etherscan API key, optional (etherscan.io/myapikey)." secret
   grep -q '^RAPID_API_KEY=' "$env" && prompt_value "$env" RAPID_API_KEY "RapidAPI key, only if the Demos team gave you one." secret
@@ -837,7 +836,7 @@ mainnet() {
         warn "This node holds a validator seat, so there's nothing to move. Keep it running."
         return 0 ;;
     esac
-    yes_no "Run the move again (only to change its settings)? [y/N]:" n || return 0
+    yes_no "Run the move again (only to repair or update it)? [y/N]:" n || return 0
   fi
   local open=no
   if grep -q ' mainnet-status$' "$TMP/SHA256SUMS"; then
@@ -856,37 +855,18 @@ mainnet() {
     yes_no "Move this node to beta mainnet? [y/N]:" n || { echo "  Cancelled. Nothing was changed."; return 0; }
   fi
 
-  local seed="$USER_HOME/demos-seed" conf old_helius="" old_rpcs="" old_ips="" old_id=""
+  local seed="$USER_HOME/demos-seed" conf old_ips="" old_id=""
   conf="$seed/mainnet.conf"
   mkdir -p "$seed"
   if [[ -f "$conf" ]]; then  # keep your own values from an earlier attempt as defaults
-    old_helius="$(env_get "$conf" HELIUS_API_KEY)"; old_rpcs="$(env_get "$conf" VALIDATOR_SOLANA_RPCS)"
     old_ips="$(env_get "$conf" WHITELISTED_IPS)"; old_id="$(env_get "$conf" IDENTITY_FILE)"
     cp -p "$conf" "$conf.bak.$(date +%s)"
   fi
   fetch_verified mainnet.conf "$conf" 600
   fetch_verified mainnet_peerlist.json "$seed/mainnet_peerlist.json" 644
-  [[ -n "$old_helius" ]] && env_set "$conf" HELIUS_API_KEY "$old_helius"
-  [[ -n "$old_rpcs" ]] && env_set "$conf" VALIDATOR_SOLANA_RPCS "$old_rpcs"
   [[ -n "$old_ips" ]] && env_set "$conf" WHITELISTED_IPS "$old_ips"
   [[ -n "$old_id" ]] && env_set "$conf" IDENTITY_FILE "$old_id"
-  # The testnet Helius key works for mainnet too: offer it as the default
-  [[ -z "$(env_get "$conf" HELIUS_API_KEY)" && -n "$(env_get "$NODE_DIR/.env" HELIUS_API_KEY 2>/dev/null)" ]] \
-    && env_set "$conf" HELIUS_API_KEY "$(env_get "$NODE_DIR/.env" HELIUS_API_KEY)"
-  ok "Latest beta mainnet settings from the Demos team are in $seed"
-
-  echo
-  echo "  Your own values (Enter keeps what's shown):"
-  prompt_value "$conf" HELIUS_API_KEY "Solana RPC key, recommended. Free at helius.dev." secret
-  prompt_value "$conf" VALIDATOR_SOLANA_RPCS "Extra Solana RPC addresses, comma-separated (optional)." plain
-  prompt_value "$conf" WHITELISTED_IPS "IP addresses that skip rate limits, comma-separated (optional)." plain
-  echo
-  if yes_no "Keep this node's current identity (its address stays the same)? [Y/n]:" y; then
-    env_set "$conf" IDENTITY_FILE ""
-  else
-    prompt_value "$conf" IDENTITY_FILE "Path to the identity file the Demos team gave you, on this server." plain
-  fi
-  [[ -n "$(env_get "$conf" HELIUS_API_KEY)" ]] || warn "No Helius key: the node may miss Solana data. You can add it later in $conf."
+  ok "Latest beta mainnet settings from the Demos team are in $seed (no API keys needed)"
   chown -R "$NODE_USER:$NODE_USER" "$seed"; chmod 600 "$conf"
 
   # The node must be stopped for the move
@@ -895,7 +875,7 @@ mainnet() {
   on_mainnet || cids="$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$NODE_DIR" 2>/dev/null || true)"
   if [[ -n "$pids$cids" ]]; then
     warn "The node is running. It has to stop for the move."
-    yes_no "Stop it now? [Y/n]:" y || { echo "  Cancelled. Your values are saved in $conf."; return 0; }
+    yes_no "Stop it now? [Y/n]:" y || { echo "  Cancelled. Nothing was moved."; return 0; }
     # shellcheck disable=SC2086
     kill -INT $pids 2>/dev/null || true
     for _ in $(seq 1 30); do [[ -n "$(node_running)" ]] || break; sleep 1; done
