@@ -814,6 +814,10 @@ stake() {
   done
 }
 
+on_mainnet() {  # the node's settings name beta mainnet's genesis (a port alone doesn't prove it)
+  grep -qE '^EXPECTED_GENESIS_HASH=(0x)?d3a4b7aae29c6e35bdb58fed1f25ea03acb0c1d4d86caf6f7cc3958fdd4047c3' "$NODE_DIR/.env" 2>/dev/null
+}
+
 mainnet() {
   say "Move to Beta Mainnet"
   pick_node_user
@@ -822,8 +826,9 @@ mainnet() {
   local ip; ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
   # Latest signed demos-mainnet (this also loads the signed file list), then the open/closed status
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
+  fetch_verified demos-switch /usr/local/bin/demos-switch 755   # for rollback
   # Already moved: show where it stands instead of moving it again
-  if [[ -f "$NODE_DIR/.env" && -f "$USER_HOME/start-mainnet.sh" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; then
+  if on_mainnet && [[ -f "$USER_HOME/start-mainnet.sh" ]]; then
     say "Beta mainnet status"
     runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
     echo "  To stake a Demos Node NFT, use option 8 (Stake Node NFT)."
@@ -843,8 +848,10 @@ mainnet() {
     warn "Beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
     echo "  Only continue if the Demos team has told you that your node can join now."
     [[ "$(ask "Type JOIN to continue (anything else cancels):" "")" == JOIN ]] || { echo "  Cancelled. Nothing was changed."; return 0; }
-  elif ! { [[ -f "$NODE_DIR/.env" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; }; then
-    echo "  This stops your testnet node and moves it to beta mainnet. To validate there you"
+  elif ! on_mainnet; then
+    echo "  This stops your old node (testnet or stabilisation) and moves it to beta mainnet. A node"
+    echo "  that has run is kept aside, and mainbeta is installed fresh with the same node key."
+    echo "  To validate there you"
     echo "  need an approved Demos Node NFT: stake it with option 8 once the node has synced."
     yes_no "Move this node to beta mainnet? [y/N]:" n || { echo "  Cancelled. Nothing was changed."; return 0; }
   fi
@@ -883,9 +890,11 @@ mainnet() {
   chown -R "$NODE_USER:$NODE_USER" "$seed"; chmod 600 "$conf"
 
   # The node must be stopped for the move
-  local pids; pids="$(node_running)"
-  if [[ -n "$pids" ]]; then
-    warn "The testnet node is running. It has to stop for the move."
+  local pids cids=""; pids="$(node_running)"
+  # A node in Docker runs as root, so it's found by its containers
+  on_mainnet || cids="$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$NODE_DIR" 2>/dev/null || true)"
+  if [[ -n "$pids$cids" ]]; then
+    warn "The node is running. It has to stop for the move."
     yes_no "Stop it now? [Y/n]:" y || { echo "  Cancelled. Your values are saved in $conf."; return 0; }
     # shellcheck disable=SC2086
     kill -INT $pids 2>/dev/null || true
@@ -893,7 +902,9 @@ mainnet() {
     pids="$(node_running)"
     # shellcheck disable=SC2086
     [[ -z "$pids" ]] || { kill -TERM $pids 2>/dev/null || true; sleep 3; }
-    ok "Testnet node stopped"
+    # shellcheck disable=SC2086
+    [[ -z "$cids" ]] || docker stop $cids >/dev/null || die "Couldn't stop the node's Docker containers."
+    ok "Old node stopped"
   fi
 
   say "Checking that the node is ready"

@@ -119,6 +119,30 @@ if [[ "$ROLLBACK" == "yes" ]]; then
   read -r TARGET RESTORE_FROM < "$LAST_FILE"
   [[ -d "$RESTORE_FROM" ]] || die "Backup folder $RESTORE_FROM is missing."
 fi
+
+# The move to beta mainnet keeps the old node's folder whole: rolling back swaps the folders
+if [[ -n "$RESTORE_FROM" && -f "$RESTORE_FROM/old-folder" ]]; then
+  OLD="$(cat "$RESTORE_FROM/old-folder")"
+  [[ -d "$OLD" ]] || die "The old node folder $OLD is missing."
+  if node_running || docker ps --format '{{.Names}}' | grep -q '^demos-node_5455'; then
+    die "The node is still running. Stop it first (Ctrl+C in its byobu window), then run this again."
+  fi
+  KEPT="$HOME/node-mainnet-$(date +%Y%m%d-%H%M%S)"
+  echo "  This puts your old node back in $NODE_DIR and keeps the mainnet copy in $KEPT."
+  echo "  If this node holds a validator seat, unstake and exit it first."
+  if [[ "$YES" != "yes" ]]; then
+    read -r -p "  Continue? [y/N]: " a
+    [[ "${a,,}" == y || "${a,,}" == yes ]] || { echo "  Cancelled."; exit 0; }
+  fi
+  cd "$HOME"
+  mv "$NODE_DIR" "$KEPT"
+  mv "$OLD" "$NODE_DIR"
+  [[ -f "$RESTORE_FROM/.demos-monitor.env" ]] && cp -p "$RESTORE_FROM/.demos-monitor.env" "$HOME/.demos-monitor.env"
+  [[ -f "$HOME/start-mainnet.sh" ]] && mv "$HOME/start-mainnet.sh" "$RESTORE_FROM/"
+  mv "$LAST_FILE" "$LAST_FILE.done"
+  ok "Old node is back in $NODE_DIR. Start it the way you did before (for example ~/start-node.sh)."
+  exit 0
+fi
 [[ -n "$TARGET" ]] || usage 1
 [[ "$TARGET" =~ ^[A-Za-z0-9._/-]+$ ]] || die "That doesn't look like a branch name or commit ID: $TARGET"
 [[ -z "$PEERLIST" || -s "$PEERLIST" ]] || die "Peer list file $PEERLIST is missing or empty."

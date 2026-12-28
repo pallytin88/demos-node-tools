@@ -313,7 +313,7 @@ if [[ -d "$TARGET_DIR/.git" || -f "$TARGET_DIR/.demos_identity" ]]; then
   if [[ "$EXISTING_NODE" == overwrite ]]; then
     if [[ -z "$OVERWRITE_KEEP_IDENTITY" && -z "$CONFIG_FILE" ]]; then
       echo "  Keeping the identity means the fresh node has the same node address (public key)."
-      _k="$(ask "Carry over the identity, .env and peer list to the fresh node? (yes/no)" "yes")"
+      _k="$(ask "Carry over the node identity to the fresh node? (yes/no)" "yes")"
       [[ "${_k,,}" == n* ]] && OVERWRITE_KEEP_IDENTITY=no || OVERWRITE_KEEP_IDENTITY=yes
     fi
     case "${OVERWRITE_KEEP_IDENTITY,,}" in no|n|false|0) OVERWRITE_KEEP_IDENTITY=no ;; *) OVERWRITE_KEEP_IDENTITY=yes ;; esac
@@ -861,13 +861,16 @@ elif [[ -n "$NODE_BRANCH" ]]; then
 fi
 
 if [[ -n "$OVERWRITE_BACKUP" && "$OVERWRITE_KEEP_IDENTITY" == yes ]]; then
-  for _f in .demos_identity .demos_identity_testnet .env demos_peerlist.json; do
+  # Beta mainnet: only the node key moves over (Demos team); the old .env and peer list stay in the backup
+  _carry=(.demos_identity .demos_identity_testnet .env demos_peerlist.json)
+  [[ $MAINNET_INSTALL == yes ]] && _carry=(.demos_identity .demos_identity_testnet)
+  for _f in "${_carry[@]}"; do
     if [[ -f "$OVERWRITE_BACKUP/$_f" ]]; then
       cp -p "$OVERWRITE_BACKUP/$_f" "$NODE_DIR/$_f"; chown "$NODE_USER:$NODE_USER" "$NODE_DIR/$_f"
     fi
   done
   [[ -f "$NODE_DIR/.demos_identity" ]] && chmod 600 "$NODE_DIR/.demos_identity"
-  ok "Carried over the identity, .env and peer list from the old node"
+  ok "Carried over from the old node: ${_carry[*]}"
 fi
 
 # Match the Bun version the branch pins, if any
