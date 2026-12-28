@@ -85,12 +85,8 @@ telegram() {
   command -v curl >/dev/null || apt_install curl
   command -v python3 >/dev/null || apt_install python3
 
-  if [[ ! -x /usr/local/bin/demos-monitor ]]; then
-    fetch_verified demos-monitor.py /usr/local/bin/demos-monitor 755
-    done_ "Health monitor installed (/usr/local/bin/demos-monitor)"
-  else
-    ok "Health monitor already installed"
-  fi
+  fetch_verified demos-monitor.py /usr/local/bin/demos-monitor 755   # always the latest
+  done_ "Health monitor installed (/usr/local/bin/demos-monitor)"
 
   local cfg="$USER_HOME/.demos-monitor.env" port=53550
   [[ -f "$NODE_DIR/.env" ]] && grep -q 'EXPOSED_URL=.*:54550' "$NODE_DIR/.env" && port=54550
@@ -786,11 +782,17 @@ configure() {
 }
 
 # ============================================================================ mainnet
+refresh_monitor() {  # an older monitor reads /info only and calls a healthy mainnet node DOWN
+  [[ -x /usr/local/bin/demos-monitor ]] || return 0
+  fetch_verified demos-monitor.py /usr/local/bin/demos-monitor 755
+  ok "Telegram monitor is up to date"
+}
 stake() {
   say "Stake Node NFT"
   pick_node_user
   [[ -d "$NODE_DIR/.git" ]] || die "There's no node at $NODE_DIR. Set the node up first."
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
+  refresh_monitor
   if ! grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env" 2>/dev/null; then
     warn "This node is still on testnet. Choose 9 (Move to Beta Mainnet) first."
     return 0
@@ -826,6 +828,7 @@ mainnet() {
   # Latest signed demos-mainnet (this also loads the signed file list), then the open/closed status
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
   fetch_verified demos-switch /usr/local/bin/demos-switch 755   # for rollback
+  refresh_monitor
   # Already moved: show where it stands instead of moving it again
   if on_mainnet && [[ -f "$USER_HOME/start-mainnet.sh" ]]; then
     say "Beta mainnet status"
