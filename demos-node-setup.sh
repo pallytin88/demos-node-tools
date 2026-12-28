@@ -2439,7 +2439,7 @@ def check(cfg, state, now):
             moved = other_port(ref)
             if moved and answers(moved):   # it changed network: up, but its height can't be compared
                 down.pop(ref, None)
-                summary.append(f"Reference {ref}: now answers on {moved} (link your nodes again)")
+                summary.append(f"Reference {ref}: now answers on {moved} (run launcher option 4 again)")
                 continue
             summary.append(f"Reference {ref}: unreachable")
             since = down.setdefault(ref, now)
