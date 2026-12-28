@@ -13,13 +13,12 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 1. Set up a node | A new VPS, or the setup again on one. If a node is already there, it asks whether to keep it, overwrite it with a fresh copy, or cancel |
 | 2. Check for updates | Checks your whole fleet at once (or one node by IP): waiting tool updates and new node code. Installs the tool updates if you say yes, without asking for passwords |
 | 3. Reconnect | Back to a setup that's running, after a dropped connection |
-| 4. Fill in node settings | Asks for each API key (Helius, GitHub, Etherscan…) and the peer list from the Demos team, one by one, instead of editing `.env` by hand. Enter keeps the current value; missing core settings are added with their defaults |
-| 5. Add Telegram alerts | Installs the health monitor if needed, checks your bot token, finds your chat and sends a test message |
-| 6. Link my nodes | Each node watches the others: its health monitor compares block heights and alerts you if it falls behind them or one stops answering. Links your whole fleet at once (no passwords), or one node by typing its other nodes' IPs |
-| 7. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
-| 8. Augment node security | Includes turning on direct login with your computer's key (no password). Pick a server from your fleet (or give its IP). It lists each protection as on or off: automatic security updates, firewall, the filter for ports Docker opens, fail2ban, safer network settings, audit logging, and password and root login over SSH. Switch any of them on or off, or turn on everything except the password and root changes. Turning off password or root login is tested from a second window and undone if the test fails |
-| 9. Stake Node NFT | For a synced beta mainnet node: lists the approved NFTs in your wallet, shows how to sign, takes the pasted command and stakes |
-| 10. Move to Beta Mainnet | For nodes still on testnet (new installs go to beta mainnet by themselves). It gets the Demos team's latest signed values, asks for your own (Helius key, identity), stops the testnet node, checks it's ready and moves it over |
+| 4. Add Telegram alerts | Installs the health monitor if needed, checks your bot token, finds your chat and sends a test message |
+| 5. Link my nodes | Each node watches the others: its health monitor compares block heights and alerts you if it falls behind them or one stops answering. Links your whole fleet at once (no passwords), or one node by typing its other nodes' IPs |
+| 6. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
+| 7. Augment node security | Includes turning on direct login with your computer's key (no password). Pick a server from your fleet (or give its IP). It lists each protection as on or off: automatic security updates, firewall, the filter for ports Docker opens, fail2ban, safer network settings, audit logging, and password and root login over SSH. Switch any of them on or off, or turn on everything except the password and root changes. Turning off password or root login is tested from a second window and undone if the test fails |
+| 8. Stake Node NFT | For a synced beta mainnet node: lists the approved NFTs in your wallet, shows how to sign, takes the pasted command and stakes |
+| 9. Move to Beta Mainnet | For nodes still on testnet (new installs go to beta mainnet by themselves). It gets the Demos team's latest signed values, asks for your own (Helius key, identity), stops the testnet node, checks it's ready and moves it over |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 
@@ -35,7 +34,7 @@ The warnings appear because the apps aren't signed with a paid Apple or Microsof
 
 ### Opening beta mainnet (maintainers)
 
-Beta mainnet is open in the launcher (`MAINNET_OPEN=yes` in `mainnet-status`). To show option 9 as "Coming Soon!" again, set it to `no` and run `publish.sh`.
+Beta mainnet is open in the launcher (`MAINNET_OPEN=yes` in `mainnet-status`). To show option 8 as "Coming Soon!" again, set it to `no` and run `publish.sh`.
 
 ## Install a node without the app
 

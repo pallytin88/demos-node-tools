@@ -76,7 +76,7 @@ ask_node_user() {  # sets LOGIN to the node user, after checking that the key wo
   LOGIN="$nuser"
 }
 
-ask_login() {  # options 2-6: log in as root or the node user; adds your key with a password if needed
+ask_login() {  # options 2-5: log in as root or the node user; adds your key with a password if needed
   local u
   echo "  Servers set up with the Demos setup script don't allow root: use your node user there."
   read -rp "  Log in as [root]: " u; u="${u:-root}"
@@ -209,7 +209,7 @@ EOF
   echo "      1. Log in as your node user, then run:  byobu"
   echo "      2. Start the node:  ~/start-mainnet.sh   (F6 leaves it running)"
   echo "    DEMOS NFT holders: after syncing has completed (TG bot /status, or demos-mainnet status),"
-  echo "    choose 9 to stake your NFT."
+  echo "    choose 8 to stake your NFT."
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
@@ -489,7 +489,7 @@ node_security() {
 link_fleet() {
   local nodes="$1" name ip user port others out linked=0 failed=""
   if [[ $(printf '%s\n' "$nodes" | grep -c .) -lt 2 ]]; then
-    warn "Your fleet has only one node: add another one first (option 7)."; return 0
+    warn "Your fleet has only one node: add another one first (option 6)."; return 0
   fi
   say "Linking your fleet nodes to each other"
   while read -r name ip user port _np; do
@@ -498,7 +498,7 @@ link_fleet() {
       "U='$others'; set -f; F=\$HOME/.demos-monitor.env; [ -f \$F ] || exit 20; if grep -q ^REFERENCE_URLS= \$F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=\$U# \$F; else echo REFERENCE_URLS=\$U >> \$F; fi" 2>&1) \
       && { ok "$name now watches: $others"; linked=$((linked + 1)); continue; }
     case $? in
-      20)  warn "$name: no health monitor for $user yet. Set up Telegram alerts on it first (option 5)." ;;
+      20)  warn "$name: no health monitor for $user yet. Set up Telegram alerts on it first (option 4)." ;;
       255) warn "$name ($ip): couldn't log in as $user." ;;
       *)   warn "$name: couldn't change its settings ($out)" ;;
     esac
@@ -547,7 +547,7 @@ ready_check() {
   if [[ -n "$ready" ]]; then
     msg="${msg}Ready to stake on node:$ready"
     printf '\n  \033[1;32m*** Ready to stake on node:%s ***\033[0m\n' "$ready"
-    echo "  To take a seat: choose 9 and pick that server."
+    echo "  To take a seat: choose 8 and pick that server."
   fi
   if command -v osascript >/dev/null; then
     osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
@@ -571,30 +571,28 @@ while :; do
   echo "    1) Set up a node (a new VPS, or run the setup again on one)"
   echo "    2) Check for updates (your whole fleet, or one node)"
   echo "    3) Reconnect to a setup that's running"
-  echo "    4) Fill in node settings (API keys and peer list, one by one)"
-  echo "    5) Add Telegram alerts"
-  echo "    6) Link my nodes (each one watches the others)"
-  echo "    7) Add a VPS to my fleet"
-  echo "    8) Augment node security (see what is on for each server, and turn items on or off)"
+  echo "    4) Add Telegram alerts"
+  echo "    5) Link my nodes (each one watches the others)"
+  echo "    6) Add a VPS to my fleet"
+  echo "    7) Augment node security (see what is on for each server, and turn items on or off)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
-    echo "    9) Stake Node NFT"
-    echo "   10) Move to Beta Mainnet (for nodes on testnet)"
+    echo "    8) Stake Node NFT"
+    echo "    9) Move to Beta Mainnet (for nodes on testnet)"
   else
-    printf '\033[90m    9) Stake Node NFT   Coming Soon!\033[0m\n'
-    printf '\033[90m   10) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+    printf '\033[90m    8) Stake Node NFT   Coming Soon!\033[0m\n'
+    printf '\033[90m    9) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
   echo "    q) Quit"
-  read -rp "  Choose 1-10 or q: " CHOICE
+  read -rp "  Choose 1-9 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
     3) reconnect ;;
-    4) run_addon configure ;;
-    5) run_addon telegram ;;
-    6) link_nodes ;;
-    7) add_to_fleet ;;
-    8) node_security ;;
-    9|10) if [[ "$CHOICE" == 9 ]]; then ACT=stake; else ACT=mainnet; fi
+    4) run_addon telegram ;;
+    5) link_nodes ;;
+    6) add_to_fleet ;;
+    7) node_security ;;
+    8|9) if [[ "$CHOICE" == 8 ]]; then ACT=stake; else ACT=mainnet; fi
        if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
          warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
          yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon "$ACT"
@@ -602,6 +600,6 @@ while :; do
          run_addon "$ACT"
        fi ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 10, or q." ;;
+    *) warn "Type a number from 1 to 9, or q." ;;
   esac
 done

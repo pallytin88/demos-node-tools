@@ -793,7 +793,7 @@ stake() {
   [[ -d "$NODE_DIR/.git" ]] || die "There's no node at $NODE_DIR. Set the node up first."
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
   if ! grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env" 2>/dev/null; then
-    warn "This node is still on testnet. Choose 10 (Move to Beta Mainnet) first."
+    warn "This node is still on testnet. Choose 9 (Move to Beta Mainnet) first."
     return 0
   fi
   local word
@@ -826,7 +826,7 @@ mainnet() {
   if [[ -f "$NODE_DIR/.env" && -f "$USER_HOME/start-mainnet.sh" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; then
     say "Beta mainnet status"
     runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
-    echo "  To stake a Demos Node NFT, use option 9 (Stake Node NFT)."
+    echo "  To stake a Demos Node NFT, use option 8 (Stake Node NFT)."
     case "$(runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status --brief" 2>/dev/null || true)" in
       VALIDATING|LEAVING)
         warn "This node holds a validator seat, so there's nothing to move. Keep it running."
@@ -845,7 +845,7 @@ mainnet() {
     [[ "$(ask "Type JOIN to continue (anything else cancels):" "")" == JOIN ]] || { echo "  Cancelled. Nothing was changed."; return 0; }
   elif ! { [[ -f "$NODE_DIR/.env" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; }; then
     echo "  This stops your testnet node and moves it to beta mainnet. To validate there you"
-    echo "  need an approved Demos Node NFT: stake it with option 9 once the node has synced."
+    echo "  need an approved Demos Node NFT: stake it with option 8 once the node has synced."
     yes_no "Move this node to beta mainnet? [y/N]:" n || { echo "  Cancelled. Nothing was changed."; return 0; }
   fi
 
@@ -909,7 +909,7 @@ mainnet() {
   echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
   echo "  The first start builds the Docker image, which takes several minutes."
   echo "  Check progress any time: choose this option again, or run  demos-mainnet status"
-  echo "  Demos NFT holders: once it says Synced, choose 9 (Stake Node NFT)."
+  echo "  Demos NFT holders: once it says Synced, choose 8 (Stake Node NFT)."
   echo "  In your fleet, set  node_port = 54550  for this node. To go back: demos-switch rollback"
   return 0
 }

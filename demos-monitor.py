@@ -400,7 +400,7 @@ def check_commands(cfg):
     if cfg["COMMANDS"].lower() == "no":
         print("Commands are turned off (COMMANDS=no in the settings file).")
     if not (cfg["TELEGRAM_BOT_TOKEN"] and cfg["TELEGRAM_CHAT_ID"]):
-        print("Telegram isn't set up on this node: launcher option 5.")
+        print("Telegram isn't set up on this node: launcher option 4.")
         return
     print(f"Answers chat ID:      {cfg['TELEGRAM_CHAT_ID']}")
     try:

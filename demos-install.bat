@@ -45,30 +45,28 @@ echo   What would you like to do?
 echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
 echo     2^) Check for updates ^(your whole fleet, or one node^)
 echo     3^) Reconnect to a setup that's running
-echo     4^) Fill in node settings ^(API keys and peer list, one by one^)
-echo     5^) Add Telegram alerts
-echo     6^) Link my nodes ^(each one watches the others^)
-echo     7^) Add a VPS to my fleet
-echo     8^) Augment node security ^(see what is on for each server, and turn items on or off^)
-if "%MAINNET_OPEN%"=="yes" echo     9^) Stake Node NFT
-if "%MAINNET_OPEN%"=="yes" echo    10^) Move to Beta Mainnet ^(for nodes on testnet^)
-if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Stake Node NFT   Coming Soon!%ESC%[0m
-if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Stake Node NFT   Coming Soon!
-if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m   10^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
-if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo    10^) Move to Beta Mainnet   Coming Soon!
+echo     4^) Add Telegram alerts
+echo     5^) Link my nodes ^(each one watches the others^)
+echo     6^) Add a VPS to my fleet
+echo     7^) Augment node security ^(see what is on for each server, and turn items on or off^)
+if "%MAINNET_OPEN%"=="yes" echo     8^) Stake Node NFT
+if "%MAINNET_OPEN%"=="yes" echo     9^) Move to Beta Mainnet ^(for nodes on testnet^)
+if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    8^) Stake Node NFT   Coming Soon!%ESC%[0m
+if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Stake Node NFT   Coming Soon!
+if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
+if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-10 or q: "
+set /p "CHOICE=  Choose 1-9 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
-if "%CHOICE%"=="4" goto :configure
-if "%CHOICE%"=="5" goto :telegram
-if "%CHOICE%"=="6" goto :linknodes
-if "%CHOICE%"=="7" goto :addfleet
-if "%CHOICE%"=="8" goto :security
-if "%CHOICE%"=="9" goto :stake
-if "%CHOICE%"=="10" goto :mainnet
+if "%CHOICE%"=="4" goto :telegram
+if "%CHOICE%"=="5" goto :linknodes
+if "%CHOICE%"=="6" goto :addfleet
+if "%CHOICE%"=="7" goto :security
+if "%CHOICE%"=="8" goto :stake
+if "%CHOICE%"=="9" goto :mainnet
 if /i "%CHOICE%"=="q" goto :end
 echo   Type a number from 1 to 9, or q.
 goto :menu
@@ -170,7 +168,7 @@ echo   Back on your computer. To run the node:
 echo     1. Log in as your node user, then run:  byobu
 echo     2. Start the node:  ~/start-mainnet.sh   ^(F6 leaves it running^)
 echo   DEMOS NFT holders: after syncing has completed ^(TG bot /status, or demos-mainnet status^),
-echo   choose 9 to stake your NFT.
+echo   choose 8 to stake your NFT.
 goto :end
 
 rem ============================================================== 2. check a node for updates
@@ -248,9 +246,6 @@ ssh -t %OPTS% %LOGIN%@%IP% "tmux has-session -t demos-setup 2>/dev/null && exec 
 goto :menu
 
 rem ===================================================== 4 and 6. Telegram alerts, security
-:configure
-set "ADDON=configure"
-goto :addon
 :telegram
 set "ADDON=telegram"
 goto :addon
@@ -378,7 +373,7 @@ for /f "usebackq tokens=1-5" %%a in ("%LISTFILE%") do call :linkone %%a %%b %%c 
 if defined NOTLINKED echo   Not linked:%NOTLINKED%
 goto :menu
 :linktoofew
-echo   Your fleet has only one node: add another one first ^(option 7^).
+echo   Your fleet has only one node: add another one first ^(option 6^).
 goto :menu
 :linkone_node
 set "ADDON=link"
@@ -396,7 +391,7 @@ ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=acc
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="0" echo   %~1 now watches: %URLS%
 if "%RC%"=="0" exit /b 0
-if "%RC%"=="20" echo   ! %~1: no health monitor for %~3 yet. Set up Telegram alerts on it first ^(option 5^).
+if "%RC%"=="20" echo   ! %~1: no health monitor for %~3 yet. Set up Telegram alerts on it first ^(option 4^).
 if "%RC%"=="255" echo   ! %~1 ^(%~2^): couldn't log in as %~3.
 if not "%RC%"=="20" if not "%RC%"=="255" echo   ! %~1: couldn't change its settings.
 set "NOTLINKED=%NOTLINKED% %~1"
@@ -517,7 +512,7 @@ powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [v
 if not defined READY exit /b 0
 echo.
 echo   *** Ready to stake on node:%READY% ***
-echo   To take a seat: choose 9 and pick that server.
+echo   To take a seat: choose 8 and pick that server.
 powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Ready to stake on node: ' + $env:READY.Trim(), 'Demos Node Launcher')" >nul 2>nul
 exit /b 0
 
@@ -617,7 +612,7 @@ echo   The download on the VPS failed ^(see the message above^).
 exit /b 0
 
 :asklogin
-rem Options 2-6: log in as root or the node user; adds your key with a password if needed
+rem Options 2-5: log in as root or the node user; adds your key with a password if needed
 echo   Servers set up with the Demos setup script don't allow root: use your node user there.
 set "LOGIN=root"
 set /p "LOGIN=  Log in as [root]: "
