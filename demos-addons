@@ -10,7 +10,7 @@
 #   sudo demos-addons telegram   Telegram alerts: installs the health monitor if it's missing,
 #                                checks your bot token, finds your chat and sends a test message
 #   sudo demos-addons harden     Shows each security item as on or off and lets you switch it,
-#                                including password and root login, on servers set up with
+#                                including password and root login and direct key login, on servers set up with
 #                                demos-node-setup.sh or not. Anything that could lock you out is
 #                                tested from a second window and undone if the test fails.
 #
@@ -511,6 +511,58 @@ off_audit() {
   done_ "Audit logging off (the rules are kept, to turn it on again)"
 }
 
+# ---- direct login with a key from your own computer
+PUBKEY=""      # your computer's PUBLIC key, passed in by the launcher
+KEY_NOTE="added-by-demos-launcher"
+key_user() {   # who the key is for: the user you logged in as, or the node owner if that's root
+  local d
+  if [[ "$LOGIN_USER" != root ]]; then echo "$LOGIN_USER"; return 0; fi
+  for d in /home/*/node; do [[ -d "$d" ]] && { stat -c %U "$d"; return 0; }; done
+  echo root
+}
+user_home() { getent passwd "$1" | cut -d: -f6; }
+as_key_user() {  # as_key_user USER SCRIPT: run as that user, so nothing is written as root
+  runuser -u "$1" -- env HOME="$(user_home "$1")" sh -c "$2"
+}
+state_key() {
+  local u f; u="$(key_user)"; f="$(user_home "$u")/.ssh/authorized_keys"
+  if [[ -n "$PUBKEY" ]]; then
+    if [[ -f "$f" ]] && grep -qF -- "${PUBKEY#* }" "$f"; then echo ON; else echo OFF; fi
+  elif has_key "$u"; then echo ON
+  else echo OFF; fi
+}
+valid_pubkey() { [[ "$1" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))\ [A-Za-z0-9+/]{40,}={0,3}$ ]]; }
+on_key() {
+  local u key="$PUBKEY" line; u="$(key_user)"
+  if [[ -z "$key" ]]; then
+    echo "  On your own computer, show your PUBLIC key (the .pub file, never the other one):"
+    echo "      Mac/Linux:  cat ~/.ssh/id_ed25519.pub"
+    echo "      Windows:    type %USERPROFILE%\\.ssh\\id_ed25519.pub"
+    line="$(ask "Paste that line here (Enter cancels):" "")"
+    [[ -n "$line" ]] || return 0
+    key="$(awk '{print $1" "$2}' <<< "$line")"
+  fi
+  valid_pubkey "$key" || { warn "That isn't a public SSH key. Nothing was changed."; return 0; }
+  if ! printf '%s %s\n' "$key" "$KEY_NOTE" | as_key_user "$u" 'umask 077; mkdir -p "$HOME/.ssh" && f="$HOME/.ssh/authorized_keys" && touch "$f" && { [ -z "$(tail -c1 "$f")" ] || echo >> "$f"; } && cat >> "$f" && chmod 700 "$HOME/.ssh" && chmod 600 "$f"'; then
+    warn "Couldn't save the key for $u."; return 0
+  fi
+  done_ "Direct login on: your computer's key now logs in as $u"
+  echo "  Test it from a new window:  ssh $([[ $SSH_PORTS != 22 ]] && echo "-p ${SSH_PORTS%% *} ")$u@$PUBLIC_IP"
+}
+off_key() {
+  local u; u="$(key_user)"
+  if [[ -z "$PUBKEY" ]]; then
+    warn "Open this menu from the launcher to remove your computer's key (other keys are never touched)."; return 0
+  fi
+  if [[ "$(state_password)" != ALLOWED ]]; then
+    warn "Password login is off, so removing your key could lock you out. Nothing was changed."; return 0
+  fi
+  if ! printf '%s\n' "${PUBKEY#* }" | as_key_user "$u" 'f="$HOME/.ssh/authorized_keys"; read -r blob; t=$(mktemp) && { grep -vF -- "$blob" "$f" > "$t" || true; } && cat "$t" > "$f" && rm -f "$t"'; then
+    warn "Couldn't remove the key for $u."; return 0
+  fi
+  done_ "Direct login off: $u needs a password from this computer"
+}
+
 # ---- the menu
 SEC_ITEMS=(updates firewall guard fail2ban network audit)
 SEC_NAMES=("Automatic security updates" "Firewall (UFW)" "Docker port filter (demos-guard)" "Block repeated failed logins (fail2ban)" "Safer network settings" "Audit logging")
@@ -526,6 +578,7 @@ show_security() {
   echo
   printf '    %d) %-42s %s\n' 7 "Password login over SSH" "$(state_password)"
   printf '    %d) %-42s %s\n' 8 "Root login over SSH" "$(state_root)"
+  printf '    %d) %-42s %s\n' 9 "Direct login with your key (no password)" "$(state_key)"
   echo
   echo "    a) Turn on 1-6 (leaves password and root login as they are)"
   echo "    q) Done"
@@ -554,7 +607,11 @@ toggle() {  # toggle NUMBER
       fi ;;
     7) if [[ "$(state_password)" == BLOCKED ]]; then allow_password; else block_password; fi ;;
     8) if [[ "$(state_root)" == BLOCKED ]]; then allow_root; else block_root; fi ;;
-    *) warn "Type 1-8, a, or q." ;;
+    9) if [[ "$(state_key)" == ON ]]; then
+         if yes_no "Remove your computer's key from $(key_user)? [y/N]:" n; then off_key; fi
+       elif yes_no "Let your computer log in as $(key_user) with its key, without a password? [Y/n]:" y; then on_key
+       fi ;;
+    *) warn "Type 1-9, a, or q." ;;
   esac
 }
 
@@ -905,6 +962,7 @@ link() {
 
 ARG_USER=""
 [[ "${2:-}" == "--user" ]] && ARG_USER="${3:-}"
+[[ "${2:-}" == "--key" ]] && PUBKEY="$(awk '{print $1" "$2}' <<< "${3:-}")"
 case "${1:-}" in
   configure) configure ;;
   link) link ;;

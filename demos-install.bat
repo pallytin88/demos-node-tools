@@ -571,7 +571,10 @@ ssh %OPTS% -o BatchMode=yes %LOGIN%@%IP% true >nul 2>nul || goto :secnologin
 call :secsession
 goto :seclist
 :secnologin
-echo   ! Couldn't log in to %SNAME% ^(%IP%^) as %LOGIN% with your key ^(offline, wrong user or port, or your IP is blocked^).
+echo   ! Your key doesn't log in to %SNAME% ^(%IP%^) as %LOGIN% ^(no key saved there, offline, wrong user or port, or your IP is blocked^).
+set "ANS=n"
+set /p "ANS=  Open its menu with %LOGIN%'s password instead? It asks more than once; item 9 then saves your key. [y/N]: "
+if /i "%ANS:~0,1%"=="y" call :secsession
 goto :seclist
 :secother
 call :askserver || goto :seclist
@@ -604,7 +607,10 @@ echo ==^> Getting the security menu on %IP%
 set "FETCHFILE=demos-addons"
 call :remotefetch || goto :secfail
 if /i not "%LOGIN%"=="root" echo   The server asks for the password of %LOGIN% ^(your node user, not root^).
-ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons harden"
+rem your PUBLIC key goes along, for the menu's "direct login" item
+set "PUBKEY="
+for /f "usebackq tokens=1,2" %%a in ("%KEY%.pub") do set "PUBKEY=%%a %%b"
+ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons harden --key '%PUBKEY%'"
 exit /b 0
 :secfail
 echo   The download on the VPS failed ^(see the message above^).

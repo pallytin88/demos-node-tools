@@ -442,7 +442,8 @@ security_session() {  # IP, SSH_OPTS and LOGIN are set
   say "Getting the security menu on $IP"
   remote_fetch demos-addons || { warn "The download on the VPS failed (see the message above)."; return 0; }
   [[ "$LOGIN" == root ]] || echo "  The server asks for the password of $LOGIN (your node user, not root)."
-  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons harden" || warn "The security menu stopped early (see the message above)."
+  # your PUBLIC key goes along, for the menu's "direct login" item
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons harden --key '$(awk '{print $1" "$2}' "$KEY.pub")'" || warn "The security menu stopped early (see the message above)."
 }
 
 node_security() {
@@ -470,7 +471,10 @@ node_security() {
           if ssh "${SSH_OPTS[@]}" -o BatchMode=yes "$user@$IP" true 2>/dev/null; then
             LOGIN="$user"; security_session
           else
-            warn "Couldn't log in to $name ($IP) as $user with your key (offline, wrong user or port, or your IP is blocked)."
+            warn "Your key doesn't log in to $name ($IP) as $user (no key saved there, offline, wrong user or port, or your IP is blocked)."
+            if yes_no "Open its menu with $user's password instead? It asks more than once; item 9 then saves your key. [y/N]:" n; then
+              LOGIN="$user"; security_session
+            fi
           fi
         else
           warn "Type a number from the list, o, or b."
