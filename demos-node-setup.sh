@@ -1776,6 +1776,52 @@ if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" && "${DEMOS_NEW_KEY:-}" != yes
   fi
 fi
 
+# ----------------------------------------------------------------------------- same identity?
+# Keeping the identity: the key being carried over must give the old node's address, checked before
+# anything is installed. The address is derived the way the node derives it; the key goes in on stdin.
+DERIVE_JS='import { ucrypto, Hashing, uint8ArrayToHex } from "@kynesyslabs/demosdk/encryption"
+const m = (await Bun.stdin.text()).trim()
+await ucrypto.generateAllIdentities(new TextEncoder().encode(uint8ArrayToHex(Hashing.sha3_512(m)).slice(2)))
+process.stdout.write("0x" + (await ucrypto.getIdentity("ed25519")).publicKey.toString("hex"))'
+address_of_key() {  # reads a node key on stdin; prints its address, or nothing if it can't be worked out
+  local key; key="$(cat)"
+  if [[ -d "$NODE_DIR/node_modules" ]] && command -v bun >/dev/null; then
+    (cd "$NODE_DIR" && timeout 120 bun -e "$DERIVE_JS" <<< "$key" 2>/dev/null) || true
+  elif docker image inspect demos-node:local >/dev/null 2>&1; then
+    timeout 120 docker run --rm -i --network none --entrypoint bun demos-node:local -e "$DERIVE_JS" <<< "$key" 2>/dev/null || true
+  fi
+}
+old_address() {  # the old node's own record: what it answered while running, else its publickey_ file
+  local a="${DEMOS_OLD_ADDRESS:-}" f
+  if [[ -z "$a" ]]; then
+    f="$(ls -t "$NODE_DIR"/publickey_ed25519_0x* "$NODE_DIR"/publickey_0x* 2>/dev/null | head -n1 || true)"
+    a="${f##*_}"
+  fi
+  [[ "$a" =~ ^0x[0-9a-fA-F]{64}$ ]] && tr 'A-F' 'a-f' <<< "$a" || true
+}
+if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" && "${DEMOS_NEW_KEY:-}" != yes ]]; then
+  [[ -n "$VOL_ID" || -s .demos_identity ]] \
+    || die "Can't find this node's key (~/node/.demos_identity), so its identity can't be kept. Nothing was changed. Copy the key the node uses to that file, then run this again."
+  OLD_ADDR="$(old_address)"
+  if [[ -n "$VOL_ID" ]]; then NEW_ADDR="$(address_of_key <<< "$VOL_ID")"; else NEW_ADDR="$(address_of_key < .demos_identity)"; fi
+  [[ "$NEW_ADDR" =~ ^0x[0-9a-f]{64}$ ]] || NEW_ADDR=""
+  echo "  Old node's address:    ${OLD_ADDR:-not found}"
+  echo "  Address after move:    ${NEW_ADDR:-could not be worked out}"
+  if [[ -n "$OLD_ADDR" && -n "$NEW_ADDR" ]]; then
+    [[ "$OLD_ADDR" == "$NEW_ADDR" ]] \
+      || die "The addresses don't match, so this is not the key your node uses. Nothing was changed. Copy the right key to ~/node/.demos_identity, then run this again."
+    ok "Identity verified: the node keeps its address"
+  elif [[ "${DEMOS_UNVERIFIED_OK:-}" == yes ]]; then
+    warn "The identity couldn't be verified. After the node starts, check its address is the one you expect."
+  elif [[ "$CHECK_ONLY" == yes ]]; then
+    warn "The identity can't be verified automatically. You'll be asked before anything is installed."
+  else
+    warn "The identity can't be verified automatically."
+    [[ -t 0 ]] && yes_no "Is the key in ~/node/.demos_identity definitely this node's key? Move anyway?" \
+      || die "Stopped. Nothing was changed."
+  fi
+fi
+
 # ----------------------------------------------------------------------------- nothing may be running
 running=""
 ss -ltn 2>/dev/null | grep -qE '[:.]53550[[:space:]]' && running="the testnet node (port 53550)"
