@@ -45,6 +45,7 @@ DEFAULTS = {
     "MAX_LAG_BLOCKS": "20",        # alert if this many blocks behind the network
     "STALL_MINUTES": "15",         # alert if the block height doesn't move for this long
     "REMIND_HOURS": "6",           # repeat an unresolved alert this often (0 = never)
+    "COMMANDS": "yes",             # answer /status sent to the bot from your chat
     "STATE_FILE": os.path.join(HOME, ".demos-monitor.state"),
 }
 
@@ -316,6 +317,12 @@ def update_schedule():
             return
         lines = cur.stdout.splitlines(True)
         new = [NEW_SCHEDULE + l[len(OLD_SCHEDULE):] if l.startswith(OLD_SCHEDULE) else l for l in lines]
+        checks = [l for l in new if "/usr/local/bin/demos-monitor >>" in l and not l.startswith("#")]
+        if checks and not any("demos-monitor --listen" in l for l in new):  # answers /status
+            log = checks[0].split(">>", 1)[1].strip()
+            if not new[-1].endswith("\n"):
+                new[-1] += "\n"
+            new.append(f"* * * * * /usr/local/bin/demos-monitor --listen >> {log}\n")
         if new != lines:
             subprocess.run(["crontab", "-"], input="".join(new), text=True, timeout=20, check=True)
     except (OSError, subprocess.SubprocessError) as err:
@@ -331,6 +338,82 @@ def only_run(path):
         handle.close()
         return None
     return handle
+
+
+LISTEN_SECONDS = 55    # cron starts a new listener every minute
+POLL_SECONDS = 5
+
+
+def status_text(cfg):
+    """The current status, without touching what the scheduled checks remember."""
+    state = load_state(cfg["STATE_FILE"])
+    problems, summary = check(cfg, state, time.time())
+    line = seat_line(cfg, *seat_info(cfg, state))
+    if line:
+        summary.append(line)
+    head = f"{'🔴' if problems else '🟢'} Demos node {cfg['NODE_NAME']}: {'PROBLEM' if problems else 'OK'}"
+    return "\n".join([head] + ["• " + p for p in problems] + summary)
+
+
+def wants_status(cfg, update):
+    """True for /status sent in the configured chat. Anyone else is ignored."""
+    msg = update.get("message") or update.get("channel_post") or {}
+    if str((msg.get("chat") or {}).get("id")) != str(cfg["TELEGRAM_CHAT_ID"]):
+        return False
+    words = (msg.get("text") or "").split()
+    return bool(words) and words[0].split("@")[0].lower() == "/status"
+
+
+def answer_commands(cfg, path):
+    """One look at the bot's messages. Several nodes may share one bot, so updates are not
+    taken off the queue: a negative offset returns the latest ones to every node, and each
+    node remembers which it has answered."""
+    api = f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}"
+    updates = http_json(api + "/getUpdates?offset=-20&timeout=0").get("result", [])
+    memory = load_state(path)
+    last = memory.get("last_update")
+    newest = max((u.get("update_id", 0) for u in updates), default=None)
+    if newest is None:
+        return
+    recent = time.time() - 300
+    asked = any(wants_status(cfg, u)
+                and (u.get("message") or u.get("channel_post") or {}).get("date", 0) >= recent
+                and (last is None or u.get("update_id", 0) > last)
+                for u in updates)
+    if newest != last:
+        memory["last_update"] = newest
+        save_state(path, memory)
+    if asked:
+        send_telegram(cfg, status_text(cfg))
+
+
+def listen(cfg):
+    if cfg["COMMANDS"].lower() == "no" or not (cfg["TELEGRAM_BOT_TOKEN"] and cfg["TELEGRAM_CHAT_ID"]):
+        return
+    path = cfg["STATE_FILE"] + ".tg"
+    lock = only_run(path)
+    if lock is None:
+        return
+    memory = load_state(path)
+    if not memory.get("menu"):  # lists /status in Telegram's command menu
+        try:
+            data = urllib.parse.urlencode({"commands": json.dumps(
+                [{"command": "status", "description": "Latest status of your Demos node"}])}).encode()
+            url = f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}/setMyCommands"
+            with urllib.request.urlopen(url, data=data, timeout=15):
+                memory["menu"] = True
+            save_state(path, memory)
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+    end = time.time() + LISTEN_SECONDS
+    while True:
+        try:
+            answer_commands(cfg, path)
+        except (urllib.error.URLError, OSError, ValueError):
+            pass   # tried again in a few seconds; logging each failure would fill the log
+        if time.time() + POLL_SECONDS >= end:
+            return
+        time.sleep(POLL_SECONDS)
 
 
 def main():
@@ -360,8 +443,13 @@ def main():
             sys.exit(f"Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in {CONFIG_FILE} first.")
         line = seat_line(cfg, *seat_info(cfg, load_state(cfg["STATE_FILE"])))
         ok = send_telegram(cfg, f"✅ demos-monitor test from {name}: Telegram alerts work."
-                                + (f"\n{line}" if line else ""))
+                                + (f"\n{line}" if line else "")
+                                + "\nSend /status here any time for the latest status.")
         sys.exit(0 if ok else 1)
+
+    if "--listen" in args:
+        listen(cfg)
+        return
 
     if not args:  # the scheduled run
         update_schedule()
