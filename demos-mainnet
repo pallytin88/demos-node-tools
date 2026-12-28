@@ -193,7 +193,7 @@ pick_nft() {
     n=$((n + 1)); mints+=("$mint")
     seat=$(seat_of_mint "$mint")
     case "$seat" in
-      free) seat="free" ;;
+      free) seat="available" ;;
       "") seat="seat not checked" ;;
       *) if [[ "$seat" == "$mine" ]]; then seat="already backs THIS node"
          else seat="IN USE by node ${seat:0:12}...: staking it here removes that node"; fi ;;
