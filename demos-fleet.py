@@ -705,7 +705,7 @@ WEB_PAGE = """<!DOCTYPE html>
 :root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--text:#16181d;--dim:#667085}
 @media(prefers-color-scheme:dark){:root{--bg:#101216;--card:#1a1d23;--text:#e8eaed;--dim:#98a2b3}}
 body{margin:0;padding:24px;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text)}
-h1{margin:0;font-size:22px}#sum,#note{color:var(--dim);margin:4px 0 20px;white-space:pre-wrap}
+h1{margin:0;font-size:22px;display:inline}#ren{margin-left:10px;font:inherit;font-size:13px;color:var(--dim);background:none;border:1px solid var(--dim);border-radius:6px;cursor:pointer;vertical-align:3px}#sum,#note{color:var(--dim);margin:4px 0 20px;white-space:pre-wrap}
 #grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
 .card{background:var(--card);border-radius:12px;padding:16px;border-top:6px solid;box-shadow:0 1px 4px #0002}
 .UP{border-color:#12b76a}.WARN{border-color:#f79009}.DOWN{border-color:#f04438}
@@ -714,7 +714,7 @@ h1{margin:0;font-size:22px}#sum,#note{color:var(--dim);margin:4px 0 20px;white-s
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .problem{margin-top:10px;font-weight:600}.stale{opacity:.45}
 </style></head><body>
-<h1>My Demos nodes</h1><div id="sum">Checking...</div><div id="note"></div><div id="grid"></div>
+<h1 id="name">My Demos nodes</h1><button id="ren" type="button">Rename</button><div id="sum">Checking...</div><div id="note"></div><div id="grid"></div>
 <script>
 const WORD={UP:"Online",WARN:"Check",DOWN:"Down"};
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
@@ -729,11 +729,19 @@ function card(n){
   c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip+(n.via?" \u00b7 read over "+n.via:"")),d);
   if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
   return c}
+function title(name){document.getElementById("name").textContent=name;document.title=name}
+document.getElementById("ren").onclick=async()=>{
+  const name=prompt("Name for your fleet (leave empty for the usual title):",document.getElementById("name").textContent);
+  if(name===null)return;
+  const r=await fetch("/api/name",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name})}).catch(()=>null);
+  if(!r||!r.ok){alert("Couldn't save the name. Is the dashboard still running?");return}
+  title(name.trim().slice(0,40)||"My Demos nodes")};
 async function refresh(){
   const grid=document.getElementById("grid"),sum=document.getElementById("sum");
   try{
     const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw 0;
     const s=await r.json();
+    title(s.name);
     if(s.time){
       grid.classList.remove("stale");
       grid.replaceChildren(...s.nodes.map(card));
@@ -747,15 +755,60 @@ refresh();
 """
 
 
+DEFAULT_NAME = "My Demos nodes"
+
+
+def name_file(args):
+    return os.path.join(os.path.dirname(conf_path(args)), "dashboard-name.txt")
+
+
+def load_name(args):
+    try:
+        with open(name_file(args), encoding="utf-8") as fh:
+            return fh.read().strip()[:40] or DEFAULT_NAME
+    except (OSError, UnicodeError):
+        return DEFAULT_NAME
+
+
+def save_name(args, name):
+    """The title shown on the page; an empty one goes back to the usual title."""
+    name = "".join(c for c in name if c.isprintable()).strip()[:40]
+    with open(name_file(args), "w", encoding="utf-8") as fh:
+        fh.write(name)
+    return name or DEFAULT_NAME
+
+
 def web_server(args, port):
-    """A server for this computer only. It reads the nodes and offers no actions."""
-    latest = {"time": 0, "nodes": [], "note": ""}
+    """A server for this computer only. It reads the nodes; all it can change is the page's title."""
+    latest = {"time": 0, "nodes": [], "note": "", "name": load_name(args)}
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
+        def local(self):
             # a web site you visit must not be able to read this through a name pointing at 127.0.0.1
-            if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}",
-                                                f"localhost:{self.server.server_port}"):
+            return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}",
+                                                f"localhost:{self.server.server_port}")
+
+        def do_POST(self):   # rename, and only when asked by this page itself
+            if (not self.local() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
+                    or self.headers.get("Content-Type") != "application/json" or self.path != "/api/name"):
+                self.send_error(403)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", ""))
+                if not 0 <= size <= 1000:
+                    raise ValueError
+                name = json.loads(self.rfile.read(size).decode("utf-8"))["name"]
+                if not isinstance(name, str):
+                    raise ValueError
+                latest["name"] = save_name(args, name)
+            except (OSError, ValueError, KeyError, TypeError):
+                self.send_error(400)
+                return
+            self.send_response(204)
+            self.end_headers()
+
+        def do_GET(self):
+            if not self.local():
                 self.send_error(403)
                 return
             if self.path == "/":
