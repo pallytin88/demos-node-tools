@@ -3319,18 +3319,6 @@ EOF
   fi
 fi
 
-# ----------------------------------------------------------------------------- guided settings
-# The node's own settings (API keys) and the peer list: asked one by one instead of editing files
-if [[ -z "$CONFIG_FILE" && -x /usr/local/sbin/demos-addons ]]; then
-  echo
-  echo "  Last step: the node's settings (API keys) and the peer list from the Demos team."
-  echo "  You can answer them now, one by one, or later with the launcher's 'Fill in node settings'."
-  reply="$(ask "Fill in the node settings now? (yes/no)" "yes")"
-  if [[ "${reply,,}" != n* ]]; then
-    /usr/local/sbin/demos-addons configure --user "$NODE_USER" || warn "Settings not finished; run: sudo demos-addons configure"
-  fi
-fi
-
 # ----------------------------------------------------------------------------- summary
 SSH_CMD="ssh $NODE_USER@$PUBLIC_IP"
 if [[ "$SSH_PORT" != "22" ]]; then SSH_CMD="ssh -p $SSH_PORT $NODE_USER@$PUBLIC_IP"; fi
