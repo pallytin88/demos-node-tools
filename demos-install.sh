@@ -621,6 +621,39 @@ ready_check() {
   fi
 }
 
+# ----------------------------------------------------------------------- 11. back up your keys
+backup_keys() {
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  ask_server
+  ensure_key
+  ask_login
+  say "Getting the helper on the VPS"
+  remote_fetch demos-addons || die "The download on the VPS failed (see the message above)."
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons backup" || { warn "No backup was made (see the message above)."; return 0; }
+  local dir; dir="$HOME/demos-backups/$IP-$(date +%Y%m%d-%H%M%S)"
+  (umask 077; mkdir -p "$dir/ssh")
+  scp -P "$PORT" -o StrictHostKeyChecking=accept-new -q "$LOGIN@$IP:demos-key-backup.enc" "$dir/node-keys.tar.gz.enc" \
+    || { warn "Couldn't copy the backup to this computer. Run this option again."; return 0; }
+  ok "Node key backup (encrypted) copied"
+  scp -P "$PORT" -o StrictHostKeyChecking=accept-new -q "$LOGIN@$IP:demos-key-backup.txt" "$dir/README.txt" \
+    && ok "Restore instructions copied (README.txt)" || warn "Couldn't copy the restore instructions."
+  ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "rm -f ~/demos-key-backup.enc ~/demos-key-backup.txt" || true
+  if cp "$KEY" "$KEY.pub" "$dir/ssh/" && chmod 600 "$dir/ssh/$(basename "$KEY")"; then
+    ok "Your SSH key copied"
+    if ssh-keygen -y -P "" -f "$dir/ssh/$(basename "$KEY")" >/dev/null 2>&1; then
+      if yes_no "Your SSH key has no passphrase. Protect the copy in this backup with one? [Y/n]:" y; then
+        ssh-keygen -p -f "$dir/ssh/$(basename "$KEY")" || warn "The copy was left without a passphrase."
+      fi
+    fi
+  else
+    warn "Your SSH key was NOT copied ($KEY)."
+  fi
+  if [[ -f "$HOME/demos-fleet/fleet.conf" ]]; then
+    cp "$HOME/demos-fleet/fleet.conf" "$dir/" && ok "Your fleet list copied" || warn "Your fleet list was NOT copied."
+  fi
+  say "Backup saved in $dir"
+}
+
 # ---------------------------------------------------------------------------------------- menu
 echo
 echo "  Demos node installer"
@@ -648,8 +681,9 @@ while :; do
     printf '\033[90m    9) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
   echo "   10) Node dashboard (live web page of your fleet, on this computer)"
+  echo "   11) Back up your node key and SSH key"
   echo "    q) Quit"
-  read -rp "  Choose 1-10 or q: " CHOICE
+  read -rp "  Choose 1-11 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -666,7 +700,8 @@ while :; do
          run_addon "$ACT"
        fi ;;
     10) dashboard ;;
+    11) backup_keys ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 10, or q." ;;
+    *) warn "Type a number from 1 to 11, or q." ;;
   esac
 done

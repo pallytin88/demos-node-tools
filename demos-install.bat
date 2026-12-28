@@ -56,9 +56,10 @@ if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Stake Node NFT   
 if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
 echo    10^) Node dashboard ^(live web page of your fleet, on this computer^)
+echo    11^) Back up your node key and SSH key
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-10 or q: "
+set /p "CHOICE=  Choose 1-11 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -69,8 +70,9 @@ if "%CHOICE%"=="7" goto :security
 if "%CHOICE%"=="8" goto :stake
 if "%CHOICE%"=="9" goto :mainnet
 if "%CHOICE%"=="10" goto :dashboard
+if "%CHOICE%"=="11" goto :backupkeys
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 9, or q.
+echo   Type a number from 1 to 11, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -484,6 +486,50 @@ echo   Coming soon: beta mainnet isn't open to other validators yet. The Demos t
 set "ANS=n"
 set /p "ANS=  Has the Demos team told you that your node can join now? [y/N]: "
 if /i "%ANS:~0,1%"=="y" goto :addon
+goto :menu
+
+rem ================================================================= 11. back up your keys
+:backupkeys
+if not defined LOCAL goto :backup2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:backup2
+call :askserver || goto :menu
+call :ensurekey
+call :asklogin || goto :menu
+echo.
+echo ==^> Getting the helper on the VPS
+set "FETCHFILE=demos-addons"
+call :remotefetch || goto :addonfail
+ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons backup" || goto :backupnone
+for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STAMP=%%t"
+set "BDIR=%USERPROFILE%\demos-backups\%IP%-%STAMP%"
+mkdir "%BDIR%\ssh"
+scp -P %PORT% -o StrictHostKeyChecking=accept-new -q %LOGIN%@%IP%:demos-key-backup.enc "%BDIR%\node-keys.tar.gz.enc" || goto :backupnocopy
+echo   Node key backup ^(encrypted^) copied
+scp -P %PORT% -o StrictHostKeyChecking=accept-new -q %LOGIN%@%IP%:demos-key-backup.txt "%BDIR%\README.txt" && echo   Restore instructions copied ^(README.txt^) || echo   ! Couldn't copy the restore instructions.
+ssh %OPTS% %LOGIN%@%IP% "rm -f ~/demos-key-backup.enc ~/demos-key-backup.txt"
+if exist "%USERPROFILE%\demos-fleet\fleet.conf" copy /y "%USERPROFILE%\demos-fleet\fleet.conf" "%BDIR%\fleet.conf" >nul && echo   Your fleet list copied || echo   ! Your fleet list was NOT copied.
+copy /y "%KEY%" "%BDIR%\ssh\id_ed25519" >nul || goto :backupnossh
+copy /y "%KEY%.pub" "%BDIR%\ssh\id_ed25519.pub" >nul || goto :backupnossh
+echo   Your SSH key copied
+ssh-keygen -y -P "" -f "%BDIR%\ssh\id_ed25519" >nul 2>nul || goto :backupdone
+set "ANS=y"
+set /p "ANS=  Your SSH key has no passphrase. Protect the copy in this backup with one? [Y/n]: "
+if /i "%ANS:~0,1%"=="n" goto :backupdone
+ssh-keygen -p -f "%BDIR%\ssh\id_ed25519"
+goto :backupdone
+:backupnossh
+echo   ! Your SSH key was NOT copied.
+:backupdone
+echo.
+echo ==^> Backup saved in %BDIR%
+goto :menu
+:backupnone
+echo   No backup was made ^(see the message above^).
+goto :menu
+:backupnocopy
+echo   Couldn't copy the backup to this computer. Run this option again.
 goto :menu
 
 rem ========================================================================= subroutines
