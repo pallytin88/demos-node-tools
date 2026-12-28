@@ -1505,6 +1505,12 @@ stake_steps() {  # stake_steps PORT [MINT]
   echo "  To leave:  docker exec demos-node_$1 bun run validator:unstake --rpc $GATEWAY"
   echo "  then, about 20 blocks later, the same with validator:exit. Stop the node only after that."
 }
+if [[ "${1:-}" == stake ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+  pick_nft
+  exit 0
+fi
 sign_page() {
   local port names code
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)
