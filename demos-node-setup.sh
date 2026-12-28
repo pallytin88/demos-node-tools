@@ -1306,6 +1306,7 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 #
 #   demos-mainnet ~/mainnet.conf          switch, using the values in that file
 #   demos-mainnet --check ~/mainnet.conf  check the file and the release, change nothing
+#   demos-mainnet new-key                 create the node key, if it has none yet
 #   demos-mainnet status                  after the move: running, syncing, synced or validating
 #   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
 #   demos-mainnet sign-page               check the NFT signing page and show how to open it
@@ -1564,6 +1565,24 @@ sign_page() {
     *) warn "The signing page didn't answer (code ${code:-none}). The node may still be starting." ;;
   esac
 }
+make_identity() {  # a new node key in ~/node/.demos_identity; mainnet won't create one itself
+  local new="$NODE_DIR/.demos_identity.new"
+  if (cd "$NODE_DIR" && umask 077 && bun -e 'import { Demos } from "@kynesyslabs/demosdk/websdk"; process.stdout.write(new Demos().newMnemonic())' > "$new" 2>/dev/null) \
+     && [[ "$(wc -w < "$new")" -ge 12 ]]; then
+    mv "$new" "$NODE_DIR/.demos_identity"
+    return 0
+  fi
+  rm -f "$new"
+  return 1
+}
+if [[ "${1:-}" == new-key ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  [[ -d "$NODE_DIR" ]] || die "No node at $NODE_DIR."
+  [[ -e "$NODE_DIR/.demos_identity" ]] && die "This node already has a key (~/node/.demos_identity). Nothing was changed."
+  make_identity || die "Couldn't create a key. Is the node installed completely?"
+  ok "New node key saved in ~/node/.demos_identity. Back it up off this server, and never share it."
+  exit 0
+fi
 if [[ "${1:-}" == sign-page ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl docker; do command -v "$c" >/dev/null || die "$c is missing"; done
@@ -1581,7 +1600,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
@@ -1798,8 +1817,10 @@ if [[ -n "$IDENTITY_FILE" ]]; then
 elif [[ -s .demos_identity ]]; then
   chmod 600 .demos_identity
   ok "Keeping the current identity (readable by you only)"
+elif make_identity; then
+  ok "New node key created in ~/node/.demos_identity: back it up off this server"
 else
-  warn "No identity yet: the node creates one on first start. Back it up afterwards (guide 8.2)."
+  warn "Couldn't create a node key. Before the first start, run:  demos-mainnet new-key"
 fi
 if docker volume inspect "demos_node_state_$NODE_PORT" >/dev/null 2>&1; then
   warn "A mainnet volume from an earlier run exists. If it holds a different identity, ./run stops and says how to fix it."
