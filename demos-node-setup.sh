@@ -3404,5 +3404,11 @@ cat <<EOF
   2. Open a session:          byobu
   3. Start the node:          ~/start-node.sh
   Press F6 to leave it running. To check on it:  demos-monitor --status
+
+  4. DEMOS NFT HOLDERS (beta mainnet validator). This install is on testnet, so:
+       a. In the launcher, choose 9 "Stake Node NFT" to move this server to beta mainnet.
+       b. Start it in byobu:  ~/start-mainnet.sh     (instead of step 3)
+       c. After syncing has completed (check via TG bot: send /status,
+          or use the command:  demos-mainnet status), choose 9 again to stake your NFT.
 =============================================================================
 EOF

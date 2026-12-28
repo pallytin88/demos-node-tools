@@ -165,6 +165,8 @@ echo.
 echo   Back on your computer. To run the node:
 echo     1. Log in as your node user, then run:  byobu
 echo     2. Start the node:  ~/start-node.sh   ^(F6 leaves it running^)
+echo   DEMOS NFT holders: instead, choose 9 to move to beta mainnet, run ~/start-mainnet.sh in byobu,
+echo   and after syncing has completed ^(TG bot /status, or demos-mainnet status^) choose 9 again to stake.
 goto :end
 
 rem ============================================================== 2. check a node for updates
