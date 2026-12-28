@@ -1298,6 +1298,7 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 #
 #   demos-mainnet ~/mainnet.conf          switch, using the values in that file
 #   demos-mainnet --check ~/mainnet.conf  check the file and the release, change nothing
+#   demos-mainnet status                  after the move: running, syncing, synced or validating
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -1324,11 +1325,87 @@ yes_no() { local r; read -r -p "  $1 [y/N]: " r </dev/tty; [[ "$r" == [yY]* ]]; 
 hex64() { [[ "$1" =~ ^(0x)?[0-9a-fA-F]{64}$ ]]; }
 strip0x() { echo "${1#0x}" | tr 'A-F' 'a-f'; }
 
+# ----------------------------------------------------------------------------- status
+# Read-only. Mainnet nodes answer only a few calls without a gateway; block height, peer list and
+# public key are among them. The validator seat is read from inside the node's own container.
+rpc_call() {  # rpc_call URL MESSAGE: prints the reply's JSON
+  curl -s -m 8 -X POST "$1" -H 'Content-Type: application/json' \
+    -d "{\"method\":\"nodeCall\",\"params\":[{\"message\":\"$2\",\"data\":{},\"muid\":\"s\"}]}" 2>/dev/null || true
+}
+height_of() {
+  rpc_call "$1" getLastBlockNumber | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+if d.get("result")==200 and type(d.get("response")) is int: print(d["response"])' 2>/dev/null || true
+}
+network_height() {  # the highest block any peer reports
+  local u best=0 h
+  while read -r u; do
+    h=$(height_of "$u"); [[ -n "$h" ]] && (( h > best )) && best=$h
+    h=$(rpc_call "$u" getPeerlist | python3 -c 'import json,sys
+b=[(p.get("sync") or {}).get("block") for p in json.load(sys.stdin)["response"]]
+print(max([x for x in b if type(x) is int], default=0))' 2>/dev/null || true)
+    [[ -n "$h" ]] && (( h > best )) && best=$h
+  done < <(python3 -c 'import json,sys
+for v in json.load(open(sys.argv[1])).values():
+    u=v.get("url") if isinstance(v,dict) else v
+    if str(u).startswith("http"): print(u)' "$NODE_DIR/demos_peerlist.json" 2>/dev/null || true)
+  (( best > 0 )) && echo "$best"
+  return 0
+}
+seat_status() {  # seat_status PORT ADDRESS: prints none, active, leaving, exited, or nothing if unknown
+  docker exec -e A="$2" -e P="$1" "demos-node_$1" bun -e 'const r = await (await fetch("http://127.0.0.1:" + process.env.P, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({method: "nodeCall", params: [{message: "getValidatorInfo", data: {address: process.env.A}, muid: "s"}]})})).json();
+if (r.result === 200) console.log(r.response === null ? "none" : ({"2": "active", "3": "leaving", "0": "exited"}[String(r.response.status)] ?? ""))' 2>/dev/null || true
+}
+show_status() {
+  local port url mine net behind pct address seat names
+  [[ -f "$NODE_DIR/.env" ]] || die "No node at $NODE_DIR."
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
+  [[ "$port" == 5455* ]] || die "This node isn't on beta mainnet yet (move it with: demos-mainnet ~/mainnet.conf)."
+  url="http://localhost:$port"
+  names=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+  if ! grep -qx "demos-node_$port" <<< "$names"; then
+    warn "The node isn't running. Start it in byobu:  ~/start-mainnet.sh"
+    if grep -qE '^COMPOSE_PROFILES=.*monitoring' "$NODE_DIR/.env" && ! grep -qE '^GRAFANA_ADMIN_PASSWORD=.+' "$NODE_DIR/.env"; then
+      warn "It will fail on the monitoring dashboard's missing password. Switch the dashboard off first:"
+      echo "      sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=/' ~/node/.env"
+    fi
+    return 0
+  fi
+  mine=$(height_of "$url")
+  [[ -n "$mine" ]] || { warn "The node is running but not answering yet. If this lasts, look at: docker logs -f demos-node_$port"; return 0; }
+  net=$(network_height)
+  [[ -n "$net" ]] || { echo "  Your block: $mine"; warn "Couldn't reach a peer to compare with. Try again shortly."; return 0; }
+  behind=$(( net - mine ))
+  if (( behind > 5 )); then
+    pct=$(( mine * 100 / net ))
+    echo "  Syncing: block $mine of $net ($pct%, $behind to go)"
+    return 0
+  fi
+  ok "Synced (block $mine)"
+  address=$(curl -s -m 8 "$url/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
+  [[ "$address" =~ ^0x[0-9a-fA-F]{64}$ ]] || { warn "Couldn't read this node's address, so the validator seat wasn't checked."; return 0; }
+  echo "  Node address: $address"
+  seat=$(seat_status "$port" "$address")
+  case "$seat" in
+    active) ok "Validating: this node holds a validator seat" ;;
+    leaving) warn "Leaving: unstake requested, still holding its seat" ;;
+    none|exited) echo "  Not a validator. Staking has to go through an OmniPoint gateway: get its address from"
+                 echo "  the Demos team BEFORE you sign anything (a signature expires after a day)." ;;
+    *) warn "Couldn't check the validator seat." ;;
+  esac
+}
+if [[ "${1:-}" == status ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+  show_status
+  exit 0
+fi
+
 # ----------------------------------------------------------------------------- arguments
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
@@ -1523,6 +1600,7 @@ else unset_env EXPECTED_GENESIS_BLOCK_HASH; fi
 # verified file both on the host (node-doctor) and inside the container (/app/data/genesis.json).
 set_env DEMOS_GENESIS_FILE data/genesis.json
 unset_env DEMOS_SNAPSHOT_DIR; unset_env SUDO_PUBKEY
+set_env COMPOSE_PROFILES ""    # no monitoring or notary containers on a mainnet validator (INSTALL.md)
 set_env TLSNOTARY_ENABLED false
 set_env TLSNOTARY_BIND 127.0.0.1
 for k in WHITELISTED_IPS HELIUS_API_KEY VALIDATOR_SOLANA_RPCS; do [[ -n "${!k}" ]] && set_env "$k" "${!k}"; done
@@ -1625,7 +1703,7 @@ cat <<EOF
 =============================================================================
   Start it in byobu (the first start builds the Docker image: several minutes):
       ~/start-mainnet.sh
-  Check:   curl -s http://localhost:$NODE_PORT/info | head -c 400
+  Check:   demos-mainnet status
   Logs:    docker logs -f demos-node_$NODE_PORT
   Stop:    Ctrl+C in its byobu window
 
@@ -1761,6 +1839,36 @@ def http_json(url, timeout=10):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def node_call(base, message):
+    body = json.dumps({"method": "nodeCall", "params": [{"message": message, "data": {}, "muid": "m"}]})
+    req = urllib.request.Request(base, data=body.encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "demos-monitor"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        reply = json.loads(resp.read().decode("utf-8"))
+    if reply.get("result") != 200:
+        raise ValueError(f"{message}: {reply.get('response')}")
+    return reply.get("response")
+
+
+def node_info(base):
+    """A node's /info. Mainnet nodes refuse it without a gateway (403), so the same
+    facts are then read through the calls they still answer."""
+    base = base.rstrip("/")
+    try:
+        return http_json(base + "/info")
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+    block = node_call(base, "getLastBlockNumber")
+    me = http_json(base + "/publickey")
+    peers = node_call(base, "getPeerlist")
+    entry = next((p for p in peers if p.get("identity") == me), {})
+    entry = dict(entry, identity=me, sync=dict(entry.get("sync") or {}, block=block))
+    return {"identity": me, "version": "?",
+            "connectionString": (entry.get("connection") or {}).get("string", ""),
+            "peerlist": [entry] + [p for p in peers if p.get("identity") != me]}
+
+
 def own_block(info):
     """Block height a node reports for itself (its own entry in its peerlist)."""
     me = info.get("identity")
@@ -1822,7 +1930,7 @@ def check(cfg, state, now):
     problems, summary = [], []
     url = cfg["NODE_URL"].rstrip("/") + "/info"
     try:
-        info = http_json(url)
+        info = node_info(cfg["NODE_URL"])
     except (urllib.error.URLError, OSError, ValueError) as err:
         return [f"Node not responding at {url} ({err})"], [f"Node: DOWN ({err})"]
 
@@ -1864,7 +1972,7 @@ def check(cfg, state, now):
     network = list(peers)
     for ref in [u.strip() for u in cfg["REFERENCE_URLS"].split(",") if u.strip()]:
         try:
-            ref_block, _ = own_block(http_json(ref.rstrip("/") + "/info"))
+            ref_block, _ = own_block(node_info(ref))
             if isinstance(ref_block, int):
                 network.append(ref_block)
                 summary.append(f"Reference {ref}: {ref_block}")
