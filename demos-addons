@@ -878,6 +878,12 @@ mainnet() {
   fi
   chown -R "$NODE_USER:$NODE_USER" "$seed"; chmod 600 "$conf"
 
+  # Ask the running node for its address now: the move compares it with the key it carries over
+  local old_addr="" old_port
+  old_port="$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)"
+  old_addr="$(curl -s -m 8 "http://localhost:${old_port:-53550}/publickey" 2>/dev/null | tr -d '"[:space:]' || true)"
+  [[ "$old_addr" =~ ^0x[0-9a-fA-F]{64}$ ]] || old_addr=""
+
   # The node must be stopped for the move
   local pids cids=""; pids="$(node_running)"
   # A node in Docker runs as root, so it's found by its containers
@@ -897,13 +903,13 @@ mainnet() {
   fi
 
   say "Checking that the node is ready"
-  if ! runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet --check '$conf'"; then
+  if ! runuser -u "$NODE_USER" -- bash -lc "cd ~ && DEMOS_OLD_ADDRESS=$old_addr demos-mainnet --check '$conf'"; then
     warn "The check found a problem (see above)."
     yes_no "Continue anyway? [y/N]:" n || { echo "  Stopped here. Start testnet again with ~/start-node.sh"; return 0; }
   fi
   say "Moving to beta mainnet"
   echo "  It may ask for $NODE_USER's sudo password (for the firewall and Docker settings)."
-  runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet '$conf'" || die "The move didn't finish (see above). To go back: demos-switch rollback, then ~/start-node.sh"
+  runuser -u "$NODE_USER" -- bash -lc "cd ~ && DEMOS_OLD_ADDRESS=$old_addr demos-mainnet '$conf'" || die "The move didn't finish (see above). To go back: demos-switch rollback, then ~/start-node.sh"
   done_ "Node moved to beta mainnet"
   echo
   echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
