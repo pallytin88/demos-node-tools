@@ -79,7 +79,7 @@ pick_node_user() {
 # ============================================================================ telegram
 telegram() {
   say "Telegram alerts"
-  echo "  The health monitor checks the node every 5 minutes and messages you when it goes"
+  echo "  The health monitor checks the node every 2 minutes and messages you when it goes"
   echo "  offline, loses its peers, stops making blocks or falls behind, and when it recovers."
   pick_node_user
   command -v curl >/dev/null || apt_install curl
@@ -164,9 +164,9 @@ for k,v in seen.items(): print(f"{k}\t{v}")' 2>/dev/null || true)
   set_key NODE_NAME "$name"
   chown "$NODE_USER:$NODE_USER" "$cfg"; chmod 600 "$cfg"
   { crontab -u "$NODE_USER" -l 2>/dev/null | grep -v 'demos-monitor' || true
-    echo "*/5 * * * * /usr/local/bin/demos-monitor >> $USER_HOME/.demos-monitor.log 2>&1"
+    echo "*/2 * * * * /usr/local/bin/demos-monitor >> $USER_HOME/.demos-monitor.log 2>&1"
   } | crontab -u "$NODE_USER" -
-  done_ "Alerts set up for $name (checked every 5 minutes)"
+  done_ "Alerts set up for $name (checked every 2 minutes)"
   if runuser -u "$NODE_USER" -- /usr/local/bin/demos-monitor --test; then
     done_ "Test message sent: check Telegram"
   else

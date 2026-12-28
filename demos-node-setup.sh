@@ -2279,7 +2279,7 @@ fi
 chown "$NODE_USER:$NODE_USER" "$MON_CFG"
 chmod 600 "$MON_CFG"
 { crontab -u "$NODE_USER" -l 2>/dev/null | grep -v 'demos-monitor' || true
-  echo "*/5 * * * * /usr/local/bin/demos-monitor >> $USER_HOME/.demos-monitor.log 2>&1"
+  echo "*/2 * * * * /usr/local/bin/demos-monitor >> $USER_HOME/.demos-monitor.log 2>&1"
 } | crontab -u "$NODE_USER" -
 grep -q 'demos-monitor.log' /etc/logrotate.d/demos-node || cat >> /etc/logrotate.d/demos-node <<EOF
 $USER_HOME/.demos-monitor.log {
@@ -2292,7 +2292,7 @@ $USER_HOME/.demos-monitor.log {
     su $NODE_USER $NODE_USER
 }
 EOF
-ok "Monitor installed; checks every 5 minutes (settings: ~/.demos-monitor.env)"
+ok "Monitor installed; checks every 2 minutes (settings: ~/.demos-monitor.env)"
 if [[ -n "$TG_TOKEN" && -n "$TG_CHAT" ]]; then
   if as_user '/usr/local/bin/demos-monitor --test'; then ok "Test message sent to Telegram"
   else warn "Telegram test failed; check the token and chat ID in ~/.demos-monitor.env"; fi

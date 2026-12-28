@@ -22,6 +22,7 @@ Usage:
 
 Settings live in ~/.demos-monitor.env (KEY=VALUE lines). See the guide, section 6.7.
 """
+import fcntl
 import json
 import os
 import socket
@@ -67,8 +68,8 @@ def http_json(url, timeout=10):
         return json.loads(resp.read().decode("utf-8"))
 
 
-def node_call(base, message):
-    body = json.dumps({"method": "nodeCall", "params": [{"message": message, "data": {}, "muid": "m"}]})
+def node_call(base, message, data=None):
+    body = json.dumps({"method": "nodeCall", "params": [{"message": message, "data": data or {}, "muid": "m"}]})
     req = urllib.request.Request(base, data=body.encode(),
                                  headers={"Content-Type": "application/json", "User-Agent": "demos-monitor"})
     with urllib.request.urlopen(req, timeout=10) as resp:
@@ -231,6 +232,62 @@ def check(cfg, state, now):
     return problems, summary
 
 
+# Mainnet nodes refuse user calls sent to them directly, so seats are asked of the network's gateway
+GATEWAY = "https://omnipoint.demos.network/rpc"
+
+
+def seat_info(cfg, state):
+    """(status, NFT mint) of a mainnet node's validator seat: status is none, active, leaving
+    or exited, or None when it can't be read. (None, None) on other networks."""
+    if ":5455" not in cfg["NODE_URL"]:
+        return None, None
+    try:  # remembered, so the seat can still be shown while the node is down
+        address = http_json(cfg["NODE_URL"].rstrip("/") + "/publickey")
+        if isinstance(address, str) and address.startswith("0x"):
+            state["address"] = address
+    except (urllib.error.URLError, OSError, ValueError):
+        pass
+    if not state.get("address"):
+        return None, None
+    try:
+        seat = node_call(GATEWAY, "getValidatorInfo", {"address": state["address"]})
+    except (urllib.error.URLError, OSError, ValueError):
+        return None, None
+    if seat is None:
+        return "none", None
+    if not isinstance(seat, dict):
+        return None, None
+    word = {"2": "active", "3": "leaving", "0": "exited"}.get(str(seat.get("status")))
+    return word, seat.get("nftMint")
+
+
+def seat_line(cfg, word, mint):
+    if ":5455" not in cfg["NODE_URL"]:
+        return ""
+    nft = f" (NFT {mint})" if mint else ""
+    text = {"active": "validator, seat active", "leaving": "unstaking, keep the node running",
+            "exited": "left, no seat", "none": "not staked"}.get(word, "unknown (can't check right now)")
+    return f"NFT staking: {text}{nft}"
+
+
+def seat_change(state, word, mint, name):
+    """A message when the seat changes (and once when a seat is first seen), else None."""
+    before = state.get("seat")
+    if word is None or word == before:
+        return None
+    nft = f"\nNFT: {mint}" if mint else ""
+    if word == "active":
+        return f"🟢 Demos node {name} is a validator: its NFT seat is active.{nft}"
+    if word == "leaving":
+        return f"🟠 Demos node {name} is unstaking. Keep it running until you have exited.{nft}"
+    if before in ("active", "leaving"):
+        if before == "leaving":
+            return f"⚪ Demos node {name} has left: it no longer holds a validator seat."
+        return (f"🔴 Demos node {name} no longer holds a validator seat. If you didn't unstake it, check "
+                "that the NFT is still in your wallet and wasn't staked on another node.")
+    return None
+
+
 def ready_to_stake(cfg, state):
     """True once, when a mainnet node is synced and holds no validator seat."""
     tool = "/usr/local/bin/demos-mainnet"
@@ -244,6 +301,36 @@ def ready_to_stake(cfg, state):
     if word in ("VALIDATING", "LEAVING"):
         state["ready_sent"] = True   # already staked: nothing to announce
     return word == "READY"
+
+
+OLD_SCHEDULE = "*/5 * * * * /usr/local/bin/demos-monitor "
+NEW_SCHEDULE = "*/2 * * * * /usr/local/bin/demos-monitor "
+
+
+def update_schedule():
+    """Installs made before checks ran every 2 minutes still have a 5-minute cron line: change
+    that exact line. A schedule you set yourself is left alone."""
+    try:
+        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=20)
+        if cur.returncode != 0:
+            return
+        lines = cur.stdout.splitlines(True)
+        new = [NEW_SCHEDULE + l[len(OLD_SCHEDULE):] if l.startswith(OLD_SCHEDULE) else l for l in lines]
+        if new != lines:
+            subprocess.run(["crontab", "-"], input="".join(new), text=True, timeout=20, check=True)
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"Couldn't change the check schedule: {err}", file=sys.stderr)
+
+
+def only_run(path):
+    """A lock held until exit, or None if another check is still running."""
+    handle = open(path + ".lock", "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
 
 
 def main():
@@ -271,12 +358,22 @@ def main():
     if "--test" in args:
         if not cfg["TELEGRAM_BOT_TOKEN"] or not cfg["TELEGRAM_CHAT_ID"]:
             sys.exit(f"Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in {CONFIG_FILE} first.")
-        ok = send_telegram(cfg, f"✅ demos-monitor test from {name}: Telegram alerts work.")
+        line = seat_line(cfg, *seat_info(cfg, load_state(cfg["STATE_FILE"])))
+        ok = send_telegram(cfg, f"✅ demos-monitor test from {name}: Telegram alerts work."
+                                + (f"\n{line}" if line else ""))
         sys.exit(0 if ok else 1)
 
+    if not args:  # the scheduled run
+        update_schedule()
+    lock = only_run(cfg["STATE_FILE"])
+    if lock is None:
+        return
     now = time.time()
     state = load_state(cfg["STATE_FILE"])
     problems, summary = check(cfg, state, now)
+    word, mint = seat_info(cfg, state)
+    if seat_line(cfg, word, mint):
+        summary.append(seat_line(cfg, word, mint))
 
     if "--status" in args:
         print(f"{name}: {'OK' if not problems else 'PROBLEM'}")
@@ -303,6 +400,11 @@ def main():
     elif not problems and previous:
         send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
         state["last_alert"] = now
+
+    news = seat_change(state, word, mint, name)
+    if news is None or send_telegram(cfg, news):
+        if word is not None:
+            state["seat"] = word
 
     if ready_to_stake(cfg, state):
         state["ready_sent"] = send_telegram(
