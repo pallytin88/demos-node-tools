@@ -37,18 +37,21 @@ yes_no() { local r; read -r -p "  $1 [y/N]: " r </dev/tty; [[ "$r" == [yY]* ]]; 
 hex64() { [[ "$1" =~ ^(0x)?[0-9a-fA-F]{64}$ ]]; }
 strip0x() { echo "${1#0x}" | tr 'A-F' 'a-f'; }
 
-# No API key is needed: the node has free public Solana servers built in. A key that Helius
-# rejects is worse than none (the signing page shows "401 Unauthorized"), so it gets switched off.
-restart_first() { echo "  Restart the node to apply it: Ctrl+C in its byobu window, then ~/start-mainnet.sh. Once it says Synced, run this again."; }
-drop_bad_helius() {  # drop_bad_helius ENVFILE: true if it switched off a rejected key
-  local key code
-  key="$(sed -n 's/^HELIUS_API_KEY=//p' "$1" 2>/dev/null | tail -n1 | tr -d "\"' \r")"
-  [[ -n "$key" ]] || return 1
-  code="$(curl -s -m 15 -o /dev/null -w '%{http_code}' "https://mainnet.helius-rpc.com/?api-key=$key" \
-    -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' 2>/dev/null || true)"
+# No API key or custom RPC is needed: the node has free public Solana servers built in. A setting
+# that its server rejects shows as "401 Unauthorized" on the signing page. Ask through the node, the
+# way the page does, and switch such settings off.
+bad_solana_setting() {  # bad_solana_setting PORT: true if the page's lookups are rejected (says what to do)
+  local code
+  code="$(curl -s -m 25 -o /dev/null -w '%{http_code}' -X POST "http://localhost:$1/staking/rpc" \
+    -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getLatestBlockhash"}' 2>/dev/null || true)"
   [[ "$code" == 401 || "$code" == 403 ]] || return 1
-  sed -i 's/^HELIUS_API_KEY=/# rejected by Helius, not used: HELIUS_API_KEY=/' "$1"
-  warn "The Helius key in the node's settings is rejected by Helius, so it was switched off (none is needed)."
+  if grep -qE '^(HELIUS_API_KEY|SOLANA_RPC|VALIDATOR_SOLANA_RPCS)=.' "$NODE_DIR/.env"; then
+    sed -i -E 's/^(HELIUS_API_KEY|SOLANA_RPC|VALIDATOR_SOLANA_RPCS)=./# rejected, not used: &/' "$NODE_DIR/.env"
+    warn "A Solana key or address in the node's settings is rejected, so it was switched off (none is needed)."
+  else
+    warn "The running node still uses a Solana setting that is rejected."
+  fi
+  echo "  Restart the node to apply it: Ctrl+C in its byobu window, then ~/start-mainnet.sh. Once it says Synced, run this again."
 }
 
 # ----------------------------------------------------------------------------- status
@@ -192,7 +195,7 @@ pick_nft() {
   [[ -f "$NODE_DIR/src/features/staking/nft-allowlist.json" ]] || die "This node has no approved NFT list: move it to beta mainnet first."
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
   if [[ "$(brief_status)" == VALIDATING ]]; then ok "This node already holds a validator seat: nothing to do."; return 0; fi
-  if drop_bad_helius "$NODE_DIR/.env"; then restart_first; return 0; fi
+  if bad_solana_setting "$port"; then return 0; fi
   echo "  Enter the PUBLIC address of the Solana wallet holding your node NFT."
   echo "  Never type a seed phrase or private key here: nothing on this server needs it."
   read -r -p "  Wallet address: " wallet </dev/tty || return 0
@@ -266,10 +269,10 @@ sign_page() {
   [[ "$port" == 5455* ]] || die "This node isn't on beta mainnet yet."
   names=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
   grep -qx "demos-node_$port" <<< "$names" || die "The node isn't running. Start it first:  ~/start-mainnet.sh"
-  if drop_bad_helius "$NODE_DIR/.env"; then restart_first; return 0; fi
   code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' "http://localhost:$port/staking" || true)
   case "$code" in
-    200) ok "The signing page is open. On your own computer, in a new window, leave this running:"
+    200) if bad_solana_setting "$port"; then return 0; fi
+         ok "The signing page is open. On your own computer, in a new window, leave this running:"
          echo "      $(tunnel_command "$port")"
          echo "  Then open  http://localhost:$port/staking  in your browser." ;;
     404) ok "This node already holds a validator seat, so there is nothing to sign." ;;
