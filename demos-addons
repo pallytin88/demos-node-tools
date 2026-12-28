@@ -738,6 +738,15 @@ mainnet() {
   local ip; ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
   # Latest signed demos-mainnet (this also loads the signed file list), then the open/closed status
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
+  # Already moved: show where it stands instead of moving it again
+  if [[ -f "$NODE_DIR/.env" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; then
+    say "Beta mainnet status"
+    while :; do
+      runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
+      [[ -z "$(ask "Enter to finish, r to check again:" "")" ]] && break
+    done
+    yes_no "Run the move again (only to change its settings)? [y/N]:" n || return 0
+  fi
   local open=no
   if grep -q ' mainnet-status$' "$TMP/SHA256SUMS"; then
     fetch_verified mainnet-status "$TMP/mainnet-status.txt" 644
@@ -808,7 +817,7 @@ mainnet() {
   echo
   echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
   echo "  The first start builds the Docker image, which takes several minutes."
-  echo "  Check it from your computer:  curl http://${ip:-this-server}:54550/info"
+  echo "  Check progress any time: choose this option again, or run  demos-mainnet status"
   echo "  In your fleet, set  node_port = 54550  for this node. To go back: demos-switch rollback"
   return 0
 }

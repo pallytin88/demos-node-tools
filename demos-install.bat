@@ -98,12 +98,13 @@ set /p "DONE_BEFORE=  Was this VPS already set up with the Demos setup script be
 if /i not "%DONE_BEFORE:~0,1%"=="y" goto :rootlogin
 call :asknodeuser || goto :end
 set "RUN=sudo bash ~/demos-node-setup.sh"
-echo   The setup will ask for %LOGIN%'s sudo password.
+echo   The setup will ask for the password of %LOGIN% ^(your node user, not root^).
 goto :check
 
 :rootlogin
 ssh %OPTS% -o BatchMode=yes root@%IP% true >nul 2>nul && goto :rootok
-echo   Enter the VPS root password ^(from your provider^). Nothing shows as you type.
+echo   Enter the password for 'root', the VPS's main admin account ^(from your provider^).
+echo   This is not a node user's password. Nothing shows as you type.
 type "%KEY%.pub" | ssh %OPTS% root@%IP% "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
 ssh %OPTS% -o BatchMode=yes root@%IP% true >nul 2>nul && goto :rootkeyok
 echo   Couldn't log in as root. Check the IP, port and password.
@@ -557,7 +558,7 @@ echo.
 echo ==^> Getting the security menu on %IP%
 set "FETCHFILE=demos-addons"
 call :remotefetch || goto :secfail
-if /i not "%LOGIN%"=="root" echo   The server asks for %LOGIN%'s sudo password.
+if /i not "%LOGIN%"=="root" echo   The server asks for the password of %LOGIN% ^(your node user, not root^).
 ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons harden"
 exit /b 0
 :secfail
@@ -579,7 +580,7 @@ echo   A connection that times out can mean the server blocked your IP for an ho
 exit /b 1
 :loginok
 echo   Logged in as %LOGIN%
-if /i not "%LOGIN%"=="root" echo   You may be asked for %LOGIN%'s sudo password on the server.
+if /i not "%LOGIN%"=="root" echo   The server may ask for the password of %LOGIN% ^(your node user, not root^).
 exit /b 0
 
 :remotefetch

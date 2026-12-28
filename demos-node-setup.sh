@@ -634,7 +634,8 @@ if id "$NODE_USER" >/dev/null 2>&1; then
   ok "User already exists"
 else
   adduser --disabled-password --gecos "" "$NODE_USER"
-  echo "  Set a password for $NODE_USER (needed for sudo):"
+  echo "  Choose a NEW password for $NODE_USER, your node user. It is not the root password:"
+  echo "  you'll type it later when the server asks for $NODE_USER's password (sudo)."
   passwd "$NODE_USER" </dev/tty
   ok "User created"
 fi

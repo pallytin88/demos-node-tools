@@ -66,6 +66,36 @@ def http_json(url, timeout=10):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def node_call(base, message):
+    body = json.dumps({"method": "nodeCall", "params": [{"message": message, "data": {}, "muid": "m"}]})
+    req = urllib.request.Request(base, data=body.encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "demos-monitor"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        reply = json.loads(resp.read().decode("utf-8"))
+    if reply.get("result") != 200:
+        raise ValueError(f"{message}: {reply.get('response')}")
+    return reply.get("response")
+
+
+def node_info(base):
+    """A node's /info. Mainnet nodes refuse it without a gateway (403), so the same
+    facts are then read through the calls they still answer."""
+    base = base.rstrip("/")
+    try:
+        return http_json(base + "/info")
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+    block = node_call(base, "getLastBlockNumber")
+    me = http_json(base + "/publickey")
+    peers = node_call(base, "getPeerlist")
+    entry = next((p for p in peers if p.get("identity") == me), {})
+    entry = dict(entry, identity=me, sync=dict(entry.get("sync") or {}, block=block))
+    return {"identity": me, "version": "?",
+            "connectionString": (entry.get("connection") or {}).get("string", ""),
+            "peerlist": [entry] + [p for p in peers if p.get("identity") != me]}
+
+
 def own_block(info):
     """Block height a node reports for itself (its own entry in its peerlist)."""
     me = info.get("identity")
@@ -127,7 +157,7 @@ def check(cfg, state, now):
     problems, summary = [], []
     url = cfg["NODE_URL"].rstrip("/") + "/info"
     try:
-        info = http_json(url)
+        info = node_info(cfg["NODE_URL"])
     except (urllib.error.URLError, OSError, ValueError) as err:
         return [f"Node not responding at {url} ({err})"], [f"Node: DOWN ({err})"]
 
@@ -169,7 +199,7 @@ def check(cfg, state, now):
     network = list(peers)
     for ref in [u.strip() for u in cfg["REFERENCE_URLS"].split(",") if u.strip()]:
         try:
-            ref_block, _ = own_block(http_json(ref.rstrip("/") + "/info"))
+            ref_block, _ = own_block(node_info(ref))
             if isinstance(ref_block, int):
                 network.append(ref_block)
                 summary.append(f"Reference {ref}: {ref_block}")

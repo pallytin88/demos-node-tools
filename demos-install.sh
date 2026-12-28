@@ -93,7 +93,7 @@ ask_login() {  # options 2-6: log in as root or the node user; adds your key wit
     ok "Key added; logged in as $u"
   fi
   LOGIN="$u"
-  [[ "$LOGIN" != root ]] && echo "  You may be asked for $LOGIN's sudo password on the server."
+  [[ "$LOGIN" != root ]] && echo "  The server may ask for the password of $LOGIN (your node user, not root)."
   return 0
 }
 
@@ -160,11 +160,12 @@ setup_node() {
   if yes_no "Was this VPS already set up with the Demos setup script before? [y/N]:" n; then
     ask_node_user
     RUN="sudo bash ~/demos-node-setup.sh"
-    echo "  The setup will ask for $LOGIN's sudo password."
+    echo "  The setup will ask for the password of $LOGIN (your node user, not root)."
   elif ssh "${SSH_OPTS[@]}" -o BatchMode=yes "root@$IP" true 2>/dev/null; then
     ok "Your key already works for root@$IP"
   else
-    echo "  Enter the VPS root password (from your provider). Nothing shows as you type."
+    echo "  Enter the password for 'root', the VPS's main admin account (from your provider)."
+    echo "  This is not a node user's password. Nothing shows as you type."
     ssh "${SSH_OPTS[@]}" "root@$IP" \
       "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys" < "$KEY.pub" \
       || die "Couldn't log in as root. Check the IP, port and password. If this VPS was set up with the Demos script before, root login is off: run this again and answer y to 'already set up'. If it says the host key changed, answer y to the 'older server' question."
@@ -436,7 +437,7 @@ fleet_auto_update() {
 security_session() {  # IP, SSH_OPTS and LOGIN are set
   say "Getting the security menu on $IP"
   remote_fetch demos-addons || { warn "The download on the VPS failed (see the message above)."; return 0; }
-  [[ "$LOGIN" == root ]] || echo "  The server asks for $LOGIN's sudo password."
+  [[ "$LOGIN" == root ]] || echo "  The server asks for the password of $LOGIN (your node user, not root)."
   ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons harden" || warn "The security menu stopped early (see the message above)."
 }
 
