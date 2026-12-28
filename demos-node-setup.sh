@@ -3383,11 +3383,7 @@ cat <<EOF
  12. Audit log:         sudo ausearch -k demos_identity -i         (who read or changed the identity)
                         sudo aureport --summary                    (overview; guide 8.5)
  13. Switch version:    stop the node, then: demos-switch BRANCH   (guide 4.10)
- 14. Beta mainnet:      when the Demos team opens it (guide 4.10):
-                        mkdir -p ~/demos-seed && cp /usr/local/share/demos/mainnet* ~/demos-seed/
-                        nano ~/demos-seed/mainnet.conf   (add your HELIUS_API_KEY)
-                        stop the node, then: demos-mainnet ~/demos-seed/mainnet.conf
-                        then start it with ~/start-mainnet.sh (Docker, port 54550)
+ 14. Beta mainnet:      needs a Demos Node NFT. In the launcher, choose 9 "Stake Node NFT".
  15. Tool updates:      sudo demos-update --status    (where updates come from, last check)
                         sudo demos-update             (update now; the node is not touched)
                         A container that must be public (only if the Demos team says so)
@@ -3398,5 +3394,19 @@ cat <<EOF
   Several nodes: run this script on each VPS, keep them on the same branch or commit,
   and give each its own identity (guide section 9).
 
-  Beta mainnet: when the Demos team announces it, follow guide step 4.10.
+  Beta mainnet: in the launcher, choose 9 "Stake Node NFT".
+EOF
+
+# Printed last, so the commands to run the node are on screen when setup ends
+cat <<EOF
+
+=============================================================================
+  TO RUN YOUR NODE
+=============================================================================
+  1. Log in:                  $SSH_CMD
+  2. Settings and peer list:  sudo demos-addons configure      (before the first start)
+  3. Open a session:          byobu
+  4. Start the node:          ~/start-node.sh
+  Press F6 to leave it running. To check on it:  demos-monitor --status
+=============================================================================
 EOF

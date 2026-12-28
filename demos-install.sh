@@ -205,7 +205,10 @@ EOF
     "command -v tmux >/dev/null || { echo 'Installing tmux...'; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; \
      tmux new-session -A -s $SESSION '$RUN; echo; echo Setup finished. Type exit to close this window.; exec bash'"
   echo
-  ok "Back on your computer. Next: log in as your node user and start the node: byobu, then ~/start-node.sh (settings later: option 4)."
+  ok "Back on your computer. To run the node:"
+  echo "      1. Fill in the node settings and peer list: option 4 (before the first start)"
+  echo "      2. Log in as your node user, then run:  byobu"
+  echo "      3. Start the node:  ~/start-node.sh   (F6 leaves it running)"
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
