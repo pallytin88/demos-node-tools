@@ -539,7 +539,7 @@ ready_check() {
   if [[ -n "$ready" ]]; then
     msg="${msg}Ready to stake on node:$ready"
     printf '\n  \033[1;32m*** Ready to stake on node:%s ***\033[0m\n' "$ready"
-    echo "  To take a seat: choose 9, pick that server, and answer y to see your NFTs."
+    echo "  To take a seat, log in to that server and run:  demos-mainnet stake"
   fi
   if command -v osascript >/dev/null; then
     osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
@@ -569,9 +569,9 @@ while :; do
   echo "    7) Add a VPS to my fleet"
   echo "    8) Augment node security (see what is on for each server, and turn items on or off)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
-    echo "    9) Move to Beta Mainnet"
+    echo "    9) Stake Node NFT"
   else
-    printf '\033[90m    9) Move to Beta Mainnet   Coming Soon!\033[0m\n'
+    printf '\033[90m    9) Stake Node NFT   Coming Soon!\033[0m\n'
   fi
   echo "    q) Quit"
   read -rp "  Choose 1-9 or q: " CHOICE

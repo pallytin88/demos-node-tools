@@ -50,9 +50,9 @@ echo     5^) Add Telegram alerts
 echo     6^) Link my nodes ^(each one watches the others^)
 echo     7^) Add a VPS to my fleet
 echo     8^) Augment node security ^(see what is on for each server, and turn items on or off^)
-if "%MAINNET_OPEN%"=="yes" echo     9^) Move to Beta Mainnet
-if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
-if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
+if "%MAINNET_OPEN%"=="yes" echo     9^) Stake Node NFT
+if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Stake Node NFT   Coming Soon!%ESC%[0m
+if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Stake Node NFT   Coming Soon!
 echo     q^) Quit
 set "CHOICE="
 set /p "CHOICE=  Choose 1-9 or q: "
@@ -505,7 +505,7 @@ powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [v
 if not defined READY exit /b 0
 echo.
 echo   *** Ready to stake on node:%READY% ***
-echo   To take a seat: choose 9, pick that server, and answer y to see your NFTs.
+echo   To take a seat, log in to that server and run:  demos-mainnet stake
 powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Ready to stake on node: ' + $env:READY.Trim(), 'Demos Node Launcher')" >nul 2>nul
 exit /b 0
 

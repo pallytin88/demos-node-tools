@@ -18,7 +18,7 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 6. Link my nodes | Each node watches the others: its health monitor compares block heights and alerts you if it falls behind them or one stops answering. Links your whole fleet at once (no passwords), or one node by typing its other nodes' IPs |
 | 7. Add a VPS to my fleet | Adds a node to `demos-fleet/fleet.conf` in your home folder, and fetches the fleet tool |
 | 8. Augment node security | Pick a server from your fleet (or give its IP). It lists each protection as on or off: automatic security updates, firewall, the filter for ports Docker opens, fail2ban, safer network settings, audit logging, and password and root login over SSH. Switch any of them on or off, or turn on everything except the password and root changes. Turning off password or root login is tested from a second window and undone if the test fails |
-| 9. Move to Beta Mainnet | Shown as "Coming Soon!" until beta mainnet opens. Then it gets the Demos team's latest signed values, asks for your own (Helius key, identity), stops the testnet node, checks it's ready and moves it over |
+| 9. Stake Node NFT | Shown as "Coming Soon!" until beta mainnet opens. Then it gets the Demos team's latest signed values, asks for your own (Helius key, identity), stops the testnet node, checks it's ready and moves it over |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 

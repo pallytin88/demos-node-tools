@@ -671,7 +671,7 @@ configure() {
   command -v python3 >/dev/null || apt_install python3
   if [[ -f "$USER_HOME/start-mainnet.sh" ]]; then
     warn "This node runs beta mainnet: its settings come from ~/demos-seed/mainnet.conf."
-    echo "  Change them there (or use 'Move to Beta Mainnet' again), then run demos-mainnet."
+    echo "  Change them there (or use 'Stake Node NFT' again), then run demos-mainnet."
     return 0
   fi
   local env="$NODE_DIR/.env" example="" e added="" k ip
@@ -731,7 +731,7 @@ configure() {
 
 # ============================================================================ mainnet
 mainnet() {
-  say "Move to Beta Mainnet"
+  say "Stake Node NFT (beta mainnet)"
   pick_node_user
   [[ -d "$NODE_DIR/.git" ]] || die "There's no node at $NODE_DIR. Set the node up first."
   command -v python3 >/dev/null || apt_install python3
