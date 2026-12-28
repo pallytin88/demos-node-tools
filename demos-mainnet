@@ -6,6 +6,7 @@
 #   demos-mainnet --check ~/mainnet.conf  check the file and the release, change nothing
 #   demos-mainnet status                  after the move: running, syncing, synced or validating
 #   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
+#   demos-mainnet sign-page               open the NFT signing page to your computer (Ctrl+C stops)
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -195,10 +196,9 @@ pick_nft() {
   fi
   [[ "$gateway" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || die "That isn't a web address."
   printf '\n  Next, by hand (these steps have not been run for real yet):\n'
-  echo "    1. On your own computer:  ssh -N -L $port:127.0.0.1:$port $(id -un)@<this server's IP>"
-  echo "    2. Open http://localhost:$port/staking , connect the wallet, choose $mint"
-  echo "       and press Sign proof. If the page is refused, stop and ask the team how to open it."
-  echo "    3. Here:  cd ~/node && bun install --frozen-lockfile"
+  echo "    1. Here:  demos-mainnet sign-page   (it tells you what to run on your own computer)"
+  echo "    2. In the page, connect the wallet, choose $mint and press Sign proof."
+  echo "    3. Here, in another window:  cd ~/node && bun install --frozen-lockfile"
   echo "              bun run validator:stake --nft-proof <signature> --rpc $gateway"
   echo "  Staking makes this a live validator. To leave: validator:unstake, then validator:exit."
 }
@@ -206,6 +206,63 @@ if [[ "${1:-}" == stake ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
   pick_nft
+  exit 0
+fi
+sign_page() {
+  # A Docker node refuses /staking from this server itself (it arrives from Docker's network, not
+  # from the node's own loopback). This passes only the /staking paths through the node's container,
+  # listens only on this server, and runs only until you press Ctrl+C.
+  local port bridge names
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" 2>/dev/null | tail -n1)
+  [[ "$port" == 5455* ]] || die "This node isn't on beta mainnet yet."
+  names=$(docker ps --format '{{.Names}}' 2>/dev/null || true)
+  grep -qx "demos-node_$port" <<< "$names" || die "The node isn't running. Start it first:  ~/start-mainnet.sh"
+  bridge=$((port + 10))
+  echo "  Leave this running. On your own computer, in a new window:"
+  echo "      ssh -N -L $port:127.0.0.1:$bridge $(id -un)@<this server's IP>"
+  echo "  Then open  http://localhost:$port/staking  in your browser. Press Ctrl+C here when you're done."
+  CONTAINER="demos-node_$port" NODE_PORT="$port" BRIDGE="$bridge" exec python3 -c '
+import base64, json, os, subprocess
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+JS = """const i = JSON.parse(process.env.R), body = i.method === "POST" ? await Bun.stdin.bytes() : undefined;
+const r = await fetch("http://127.0.0.1:" + i.port + i.path, {method: i.method, headers: i.type ? {"Content-Type": i.type} : {}, body});
+console.log(JSON.stringify({status: r.status, headers: [...r.headers], body: Buffer.from(await r.arrayBuffer()).toString("base64")}))"""
+class Page(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def forward(self):
+        path = self.path.split("?")[0]
+        if path not in ("/staking", "/staking/rpc", "/staking/submit"):
+            return self.send_error(404)
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 65536:
+            return self.send_error(413)
+        info = {"method": self.command, "port": os.environ["NODE_PORT"], "path": path, "type": self.headers.get("Content-Type")}
+        try:
+            out = subprocess.run(["docker", "exec", "-i", "-e", "R=" + json.dumps(info), os.environ["CONTAINER"], "bun", "-e", JS],
+                                 input=self.rfile.read(length), capture_output=True, timeout=60, check=True).stdout
+            reply = json.loads(out)
+        except Exception:
+            return self.send_error(502, "The node did not answer")
+        data = base64.b64decode(reply["body"])
+        self.send_response(reply["status"])
+        for k, v in reply["headers"]:
+            if k.lower() not in ("content-length", "content-encoding", "transfer-encoding", "connection", "date", "server"):
+                self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = forward
+server = ThreadingHTTPServer(("127.0.0.1", int(os.environ["BRIDGE"])), Page)
+try:
+    server.serve_forever()
+except KeyboardInterrupt:
+    print("\n  Signing page closed.")
+'
+}
+if [[ "${1:-}" == sign-page ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  for c in python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+  sign_page
   exit 0
 fi
 if [[ "${1:-}" == status ]]; then
@@ -219,7 +276,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
