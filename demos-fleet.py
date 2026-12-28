@@ -595,13 +595,14 @@ def web_node(n):
     """One node's facts. A node moved to beta mainnet may still have the old port in fleet.conf,
     so the other port is tried when the configured one doesn't answer."""
     configured = node_ports(n)[0]
+    why = ""
     for port in (configured, 54550 if configured != 54550 else NODE_PORT):
         try:
             info = fetch_info(n["ip"], timeout=5, port=port)
             return port, info, summarise(info)
-        except Exception:   # whatever a broken or strange node sends must not stop the page
-            continue
-    return configured, None, None
+        except Exception as err:   # whatever a broken or strange node sends must not stop the page
+            why = why or f"port {port}: {getattr(err, 'reason', err)}"[:200]
+    return configured, None, why
 
 
 def web_snapshot(args, seats):
@@ -612,8 +613,8 @@ def web_snapshot(args, seats):
     with ThreadPoolExecutor(max_workers=8) as pool:
         found = list(pool.map(web_node, nodes))
     tops = {}                        # testnet and beta mainnet have their own block heights
-    for port, _info, s in found:
-        if s:
+    for port, info, s in found:
+        if info:           # without it, s is why the node couldn't be read
             heights = [h for h in [s["block"], *s["peer_blocks"]] if isinstance(h, int)]
             tops[port] = max([tops.get(port, 0), *heights])
     out = []
@@ -624,7 +625,7 @@ def web_snapshot(args, seats):
                "seat": "", "nft": "", "problems": []}
         address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
         if not info:
-            row["problems"].append("Not responding")
+            row["problems"].append(f"Not responding ({s})")
         else:
             row.update(block=s["block"], peers=s["peers"], ready=s["ready"])
             if isinstance(s["block"], int):
