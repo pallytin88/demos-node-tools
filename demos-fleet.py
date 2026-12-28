@@ -29,6 +29,7 @@ import configparser
 import csv
 import datetime as dt
 import http.server
+import inspect
 import json
 import os
 import re
@@ -332,12 +333,12 @@ def check_fleet(nodes):
     for n in nodes:
         row = {"node": n["name"], "ip": n["ip"], "state": "DOWN", "version": "", "block": "",
                "peers": "", "ready": "", "problems": []}
-        try:
-            s = summarise(fetch_info(n["ip"], port=node_ports(n)[0]))
+        _port, info, s = read_node(n)
+        if info:
             row.update(state="UP", version=s["version"], block=s["block"], peers=s["peers"],
                        ready=s["ready"], _peer_blocks=s["peer_blocks"], _url=s["url"])
-        except (urllib.error.URLError, OSError, ValueError) as err:
-            row["problems"].append(f"not responding ({getattr(err, 'reason', err)})")
+        else:
+            row["problems"].append(f"not responding ({s})")
         rows.append(row)
 
     heights = [r["block"] for r in rows if isinstance(r["block"], int)]
@@ -591,18 +592,67 @@ def seat_of(address):
         return "Unknown (can't check right now)", ""
 
 
-def web_node(n):
-    """One node's facts. A node moved to beta mainnet may still have the old port in fleet.conf,
-    so the other port is tried when the configured one doesn't answer."""
+# Some networks block the node's port on the way to your computer while SSH still gets through.
+SSH_SECONDS = 30     # not more often: the servers' firewall blocks an address that connects too fast
+SSH_RETRY = 600      # after a failed login, wait, so fail2ban doesn't block you
+SSH_SEEN = {}        # node name -> the last answer read over SSH
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # Windows: CREATE_NO_WINDOW
+
+
+def fetch_over_ssh(n, ports):
+    """Ask the node from its own server. Returns (port, info); info is None if the node doesn't
+    answer there either. Raises OSError if the server can't be logged in to."""
+    user, ip = n.get("node_user", ""), n["ip"]
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]*", user) or ip.startswith("-"):
+        raise OSError("no usable node_user in fleet.conf")
+    script = ("import json, urllib.error, urllib.request\nNODE_PORT = %d\n" % NODE_PORT
+              + inspect.getsource(fetch_info)
+              + "for port in %r:\n    try:\n        print(json.dumps([port, fetch_info('127.0.0.1', 5, port)]))\n"
+                "        break\n    except Exception:\n        pass\n" % (list(ports),))
+    cmd = ssh_base(n, user, int(n.get("ssh_port", 22)))
+    cmd[1:1] = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+    try:
+        done = subprocess.run(cmd + ["python3 -"], input=script, capture_output=True, timeout=45,
+                              encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise OSError("SSH timed out")
+    if done.returncode != 0:
+        raise OSError((done.stderr.strip().splitlines() or ["SSH failed"])[-1][:120])
+    if not done.stdout.strip():
+        return ports[0], None
+    port, info = json.loads(done.stdout.strip().splitlines()[-1])
+    return port, info
+
+
+def read_node(n):
+    """(port, info, summary) of a node, or (port, None, why it couldn't be read). A node moved
+    to beta mainnet may still have the old port in fleet.conf, so the other port is tried too."""
     configured = node_ports(n)[0]
+    ports = (configured, 54550 if configured != 54550 else NODE_PORT)
+    key = (n["ip"], n.get("node_user"), n.get("ssh_port"))
+    seen = SSH_SEEN.get(n["name"])
+    if seen and seen["key"] == key and time.time() - seen["at"] < seen["keep"]:
+        return seen["value"]
     why = ""
-    for port in (configured, 54550 if configured != 54550 else NODE_PORT):
+    for port in ports:
         try:
             info = fetch_info(n["ip"], timeout=5, port=port)
             return port, info, summarise(info)
         except Exception as err:   # whatever a broken or strange node sends must not stop the page
             why = why or f"port {port}: {getattr(err, 'reason', err)}"[:200]
-    return configured, None, why
+    if not n.get("node_user"):
+        return configured, None, why
+    keep = SSH_SECONDS
+    try:
+        port, info = fetch_over_ssh(n, ports)
+        if info:
+            value = port, dict(info, via="SSH"), summarise(info)
+        else:
+            value = configured, None, "the node isn't answering on its own server either"
+    except Exception as err:
+        value, keep = (configured, None, f"{why}; SSH: {err}"), SSH_RETRY
+    SSH_SEEN[n["name"]] = {"key": key, "at": time.time(), "keep": keep, "value": value}
+    return value
 
 
 def web_snapshot(args, seats):
@@ -611,7 +661,7 @@ def web_snapshot(args, seats):
     except (SystemExit, configparser.Error, OSError, UnicodeError) as err:
         return {"nodes": [], "note": str(err)}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        found = list(pool.map(web_node, nodes))
+        found = list(pool.map(read_node, nodes))
     tops = {}                        # testnet and beta mainnet have their own block heights
     for port, info, s in found:
         if info:           # without it, s is why the node couldn't be read
@@ -622,7 +672,7 @@ def web_snapshot(args, seats):
         mainnet = port == 54550
         row = {"name": n["name"], "ip": n["ip"], "network": "Beta mainnet" if mainnet else "Testnet",
                "state": "DOWN", "block": None, "behind": None, "peers": None, "ready": None,
-               "seat": "", "nft": "", "problems": []}
+               "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
         address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
         if not info:
             row["problems"].append(f"Not responding ({s})")
@@ -676,7 +726,7 @@ function card(n){
   if(n.seat)rows.push(["NFT staking",n.seat]);
   if(n.nft)rows.push(["NFT",n.nft]);
   for(const [k,v] of rows)d.append(el("dt","",k),el("dd","",show(v)));
-  c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip),d);
+  c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip+(n.via?" \u00b7 read over "+n.via:"")),d);
   if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
   return c}
 async function refresh(){
@@ -762,7 +812,47 @@ def dashboard_at(port):
         return False
 
 
+TRAY_SCRIPT = """
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$url = $env:DEMOS_DASHBOARD_URL
+$icon = New-Object System.Windows.Forms.NotifyIcon
+$icon.Icon = [System.Drawing.SystemIcons]::Information
+$icon.Text = 'Demos node dashboard'
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$menu.Items.Add('Open dashboard').add_Click({ Start-Process $url })
+$menu.Items.Add('Stop dashboard').add_Click({ [System.Windows.Forms.Application]::Exit() })
+$icon.ContextMenuStrip = $menu
+$icon.add_DoubleClick({ Start-Process $url })
+$icon.Visible = $true
+$icon.ShowBalloonTip(5000, 'Demos node dashboard', 'Running here. Double-click to open, right-click to stop.', 'Info')
+[System.Windows.Forms.Application]::Run()
+$icon.Visible = $false
+$icon.Dispose()
+"""
+
+
+def tray_wait(url):
+    """Windows: an icon by the clock until "Stop dashboard" is chosen there."""
+    try:
+        done = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", TRAY_SCRIPT],
+                              env=dict(os.environ, DEMOS_DASHBOARD_URL=url), creationflags=NO_WINDOW,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        failed = done.stderr.strip() if done.returncode else ""
+    except OSError as err:
+        failed = str(err)
+    if failed:   # never leave it running with no way to stop it
+        print(f"Tray icon failed: {failed}")
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            None, f"The dashboard is running at {url}\n(the tray icon couldn't be shown).\n\nPress OK to stop it.",
+            "Demos node dashboard", 0x40)
+
+
 def cmd_web(args):
+    if args.tray and sys.stdout is None:   # pythonw has no console: keep messages in a file
+        log = os.path.join(os.path.dirname(conf_path(args)), "dashboard.log")
+        sys.stdout = sys.stderr = open(log, "w", encoding="utf-8", buffering=1)
     if args.port and dashboard_at(args.port):
         url = f"http://127.0.0.1:{args.port}/"
         print(f"\n  Node dashboard: {url}  (already running)")
@@ -773,10 +863,12 @@ def cmd_web(args):
     url = f"http://127.0.0.1:{server.server_port}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"\n  Node dashboard: {url}")
-    print("  Only this computer can open it. It updates while this window stays open.")
+    print("  Only this computer can open it.")
     if not args.no_browser:
         webbrowser.open(url)
-    if sys.stdin.isatty():
+    if args.tray and os.name == "nt":
+        tray_wait(url)
+    elif sys.stdin and sys.stdin.isatty():
         input("  Press Enter to stop it. ")
     else:
         threading.Event().wait()
@@ -798,6 +890,7 @@ def main():
     sub.add_parser("ports")
     p = sub.add_parser("web"); p.add_argument("--port", type=int, default=8080)
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--tray", action="store_true", help="Windows: run behind an icon by the clock")
     p = sub.add_parser("versions"); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("exec"); p.add_argument("node"); p.add_argument("--dry-run", action="store_true")
     p.add_argument("command", nargs=argparse.REMAINDER)
