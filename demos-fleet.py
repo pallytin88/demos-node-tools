@@ -11,6 +11,7 @@ your fleet.conf.
   python3 demos-fleet.py config NODE          show the settings a node will be set up with
   python3 demos-fleet.py deploy NODE|all      set up fresh VPSs (copies and runs the setup script)
   python3 demos-fleet.py status [--watch SEC] health of every node; saves a history line per check
+  python3 demos-fleet.py web [--port N]       live web page of every node, on this computer only
   python3 demos-fleet.py history [NODE] [-n N]  past status checks
   python3 demos-fleet.py ports                test from THIS computer which ports each node exposes
   python3 demos-fleet.py versions             node version (commit) on every node
@@ -27,6 +28,7 @@ import argparse
 import configparser
 import csv
 import datetime as dt
+import http.server
 import json
 import os
 import re
@@ -36,10 +38,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
+import webbrowser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NODE_PORT = 53550
@@ -562,6 +566,206 @@ def cmd_mainnet(args):
               "for those nodes in fleet.conf so status and ports check the right port.")
 
 
+# ----------------------------------------------------------------------------- web dashboard
+GATEWAY = "https://omnipoint.demos.network/rpc"
+REFRESH_SECONDS = 10
+SEAT_SECONDS = 60
+SEAT_WORDS = {"2": "Validator, seat active", "3": "Unstaking: keep the node running", "0": "Left, no seat"}
+
+
+def seat_of(address):
+    """The NFT seat of a beta mainnet node, asked from the team's gateway: (text, NFT address)."""
+    body = {"method": "nodeCall", "params": [{"message": "getValidatorInfo", "data": {"address": address}, "muid": "w"}]}
+    req = urllib.request.Request(GATEWAY, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "demos-fleet"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            reply = json.loads(resp.read().decode("utf-8"))
+        if reply.get("result") != 200:
+            raise ValueError("refused")
+        seat = reply.get("response")
+        if seat is None:
+            return "Not staked", ""
+        return SEAT_WORDS[str(seat["status"])], str(seat.get("nftMint") or "")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "Unknown (can't check right now)", ""
+
+
+def web_node(n):
+    """One node's facts. A node moved to beta mainnet may still have the old port in fleet.conf,
+    so the other port is tried when the configured one doesn't answer."""
+    configured = node_ports(n)[0]
+    for port in (configured, 54550 if configured != 54550 else NODE_PORT):
+        try:
+            info = fetch_info(n["ip"], timeout=5, port=port)
+            return port, info, summarise(info)
+        except Exception:   # whatever a broken or strange node sends must not stop the page
+            continue
+    return configured, None, None
+
+
+def web_snapshot(args, seats):
+    try:
+        nodes = load_fleet(args)     # read every time, so newly added nodes appear
+    except (SystemExit, configparser.Error, OSError, UnicodeError) as err:
+        return {"nodes": [], "note": str(err)}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        found = list(pool.map(web_node, nodes))
+    tops = {}                        # testnet and beta mainnet have their own block heights
+    for port, _info, s in found:
+        if s:
+            heights = [h for h in [s["block"], *s["peer_blocks"]] if isinstance(h, int)]
+            tops[port] = max([tops.get(port, 0), *heights])
+    out = []
+    for n, (port, info, s) in zip(nodes, found):
+        mainnet = port == 54550
+        row = {"name": n["name"], "ip": n["ip"], "network": "Beta mainnet" if mainnet else "Testnet",
+               "state": "DOWN", "block": None, "behind": None, "peers": None, "ready": None,
+               "seat": "", "nft": "", "problems": []}
+        address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
+        if not info:
+            row["problems"].append("Not responding")
+        else:
+            row.update(block=s["block"], peers=s["peers"], ready=s["ready"])
+            if isinstance(s["block"], int):
+                row["behind"] = max(0, tops[port] - s["block"])
+            if "localhost" in str(s["url"]) or "127.0.0.1" in str(s["url"]):
+                row["problems"].append("Announces localhost")
+            if s["peers"] == 0:
+                row["problems"].append("No peers")
+            if row["behind"] and row["behind"] > 20:
+                row["problems"].append(f"{row['behind']} blocks behind")
+            if s["ready"] is False:
+                row["problems"].append("Not ready")
+            row["state"] = "WARN" if row["problems"] else "UP"
+        if (mainnet or n["name"] in seats) and isinstance(address, str) and address.startswith("0x"):
+            seen = seats.get(n["name"])
+            if not seen or seen["address"] != address or time.time() - seen["at"] > SEAT_SECONDS:
+                text, nft = seat_of(address)
+                seen = seats[n["name"]] = {"address": address, "at": time.time(), "text": text, "nft": nft}
+            row.update(seat=seen["text"], nft=seen["nft"], network="Beta mainnet")
+        out.append(row)
+    return {"nodes": out, "note": ""}
+
+
+WEB_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Demos nodes</title><style>
+:root{color-scheme:light dark;--bg:#f4f5f7;--card:#fff;--text:#16181d;--dim:#667085}
+@media(prefers-color-scheme:dark){:root{--bg:#101216;--card:#1a1d23;--text:#e8eaed;--dim:#98a2b3}}
+body{margin:0;padding:24px;font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--text)}
+h1{margin:0;font-size:22px}#sum,#note{color:var(--dim);margin:4px 0 20px;white-space:pre-wrap}
+#grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.card{background:var(--card);border-radius:12px;padding:16px;border-top:6px solid;box-shadow:0 1px 4px #0002}
+.UP{border-color:#12b76a}.WARN{border-color:#f79009}.DOWN{border-color:#f04438}
+.head{display:flex;justify-content:space-between;font-weight:700;font-size:17px}
+.sub{color:var(--dim);margin-bottom:10px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.problem{margin-top:10px;font-weight:600}.stale{opacity:.45}
+</style></head><body>
+<h1>My Demos nodes</h1><div id="sum">Checking...</div><div id="note"></div><div id="grid"></div>
+<script>
+const WORD={UP:"Online",WARN:"Check",DOWN:"Down"};
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function show(v){return v===null||v===undefined||v===""?"-":String(v)}
+function card(n){
+  const c=el("div","card "+n.state),h=el("div","head"),d=el("dl");
+  h.append(el("span","",n.name),el("span","",WORD[n.state]));
+  const rows=[["Block",n.block],["Blocks behind",n.behind],["Peers",n.peers],["Ready",n.ready===null?null:n.ready?"Yes":"No"]];
+  if(n.seat)rows.push(["NFT staking",n.seat]);
+  if(n.nft)rows.push(["NFT",n.nft]);
+  for(const [k,v] of rows)d.append(el("dt","",k),el("dd","",show(v)));
+  c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip),d);
+  if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
+  return c}
+async function refresh(){
+  const grid=document.getElementById("grid"),sum=document.getElementById("sum");
+  try{
+    const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw 0;
+    const s=await r.json();
+    if(s.time){
+      grid.classList.remove("stale");
+      grid.replaceChildren(...s.nodes.map(card));
+      document.getElementById("note").textContent=s.note;
+      const up=s.nodes.filter(n=>n.state==="UP").length;
+      sum.textContent=up+" of "+s.nodes.length+" healthy \u00b7 updated "+new Date(s.time*1000).toLocaleTimeString()}
+  }catch(e){grid.classList.add("stale");sum.textContent="The dashboard has stopped: start it again from the launcher."}
+  setTimeout(refresh,3000)}
+refresh();
+</script></body></html>
+"""
+
+
+def web_server(args, port):
+    """A server for this computer only. It reads the nodes and offers no actions."""
+    latest = {"time": 0, "nodes": [], "note": ""}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            # a web site you visit must not be able to read this through a name pointing at 127.0.0.1
+            if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}",
+                                                f"localhost:{self.server.server_port}"):
+                self.send_error(403)
+                return
+            if self.path == "/":
+                body, kind = WEB_PAGE.encode(), "text/html; charset=utf-8"
+            elif self.path == "/api/status":
+                body, kind = json.dumps(latest).encode(), "application/json"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    class Server(http.server.ThreadingHTTPServer):
+        allow_reuse_address = os.name != "nt"   # on Windows it would share a port already in use
+
+    for candidate in ([port] if port == 0 else range(port, port + 10)):
+        try:
+            server = Server(("127.0.0.1", candidate), Handler)
+            break
+        except OSError:
+            continue
+    else:
+        sys.exit(f"Ports {port} to {port + 9} are all in use. Choose another with --port.")
+
+    def collect():
+        seats = {}
+        while True:
+            try:
+                snap = web_snapshot(args, seats)
+                latest.update(snap, time=time.time())
+            except Exception as err:   # keep the page alive and say what went wrong
+                latest.update(note=f"Couldn't check the nodes: {err}", time=time.time())
+            time.sleep(REFRESH_SECONDS)
+
+    threading.Thread(target=collect, daemon=True).start()
+    return server
+
+
+def cmd_web(args):
+    server = web_server(args, args.port)
+    url = f"http://127.0.0.1:{server.server_port}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"\n  Node dashboard: {url}")
+    print("  Only this computer can open it. It updates while this window stays open.")
+    if not args.no_browser:
+        webbrowser.open(url)
+    if sys.stdin.isatty():
+        input("  Press Enter to stop it. ")
+    else:
+        threading.Event().wait()
+    server.shutdown()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Manage several Demos nodes from your own computer.")
     ap.add_argument("--config", default=os.path.join(HERE, "fleet.conf"), help="fleet settings file")
@@ -575,6 +779,8 @@ def main():
     p.add_argument("--no-save", action="store_true", help="don't add this check to fleet-history.csv")
     p = sub.add_parser("history"); p.add_argument("node", nargs="?"); p.add_argument("-n", type=int, default=30)
     sub.add_parser("ports")
+    p = sub.add_parser("web"); p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--no-browser", action="store_true")
     p = sub.add_parser("versions"); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("exec"); p.add_argument("node"); p.add_argument("--dry-run", action="store_true")
     p.add_argument("command", nargs=argparse.REMAINDER)
@@ -598,7 +804,7 @@ def main():
         sys.exit("The ssh command was not found. Windows 10/11: Settings > Apps > Optional features > "
                  "OpenSSH Client. Linux: sudo apt install openssh-client")
     {"init": cmd_init, "list": cmd_list, "config": cmd_config, "deploy": cmd_deploy, "status": cmd_status,
-     "history": cmd_history, "ports": cmd_ports, "versions": cmd_versions, "exec": cmd_exec,
+     "history": cmd_history, "ports": cmd_ports, "web": cmd_web, "versions": cmd_versions, "exec": cmd_exec,
      "switch": cmd_switch, "mainnet": cmd_mainnet}[args.cmd](args)
 
 

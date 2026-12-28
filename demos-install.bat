@@ -55,9 +55,10 @@ if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    8^) Stake Node N
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Stake Node NFT   Coming Soon!
 if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
+echo    10^) Node dashboard ^(live web page of your fleet, on this computer^)
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-9 or q: "
+set /p "CHOICE=  Choose 1-10 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -67,6 +68,7 @@ if "%CHOICE%"=="6" goto :addfleet
 if "%CHOICE%"=="7" goto :security
 if "%CHOICE%"=="8" goto :stake
 if "%CHOICE%"=="9" goto :mainnet
+if "%CHOICE%"=="10" goto :dashboard
 if /i "%CHOICE%"=="q" goto :end
 echo   Type a number from 1 to 9, or q.
 goto :menu
@@ -268,6 +270,31 @@ echo   The download on the VPS failed ^(see the message above^).
 goto :menu
 
 rem ====================================================================== 5. add a VPS to the fleet
+:dashboard
+if not defined LOCAL goto :dash2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:dash2
+set "FDIR=%USERPROFILE%\demos-fleet"
+if exist "%FDIR%\fleet.conf" goto :dash3
+echo   ! There are no nodes in your fleet yet: add them first ^(option 6^).
+goto :menu
+:dash3
+set "PY="
+py -3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >nul 2>nul && set "PY=py -3"
+if not defined PY python -c "import sys; sys.exit(sys.version_info < (3, 8))" >nul 2>nul && set "PY=python"
+if defined PY goto :dash4
+echo   ! The dashboard needs Python 3.8 or newer: get it from https://www.python.org/downloads/
+echo     In its installer, tick "Add python.exe to PATH", then open the launcher again.
+goto :menu
+:dash4
+call :fetchlocal demos-fleet.py "%FDIR%\demos-fleet.py" || goto :dashfail
+%PY% "%FDIR%\demos-fleet.py" web
+goto :menu
+:dashfail
+echo   ! Couldn't download the dashboard from GitHub.
+goto :menu
+
 :addfleet
 if not defined LOCAL goto :addfleet2
 echo   This option needs the GitHub repository ^(this copy runs in --local mode^).

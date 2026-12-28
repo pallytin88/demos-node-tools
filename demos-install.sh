@@ -135,6 +135,19 @@ local_fetch() {  # local_fetch FILE DEST: download FILE to this computer, checke
   cp "$t/$1" "$2"; rm -rf "$t"
 }
 
+dashboard() {  # a live web page of the fleet, served on this computer only
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  local dir="$HOME/demos-fleet"
+  if [[ ! -f "$dir/fleet.conf" ]] || [[ -z "$(fleet_nodes "$dir/fleet.conf")" ]]; then
+    warn "There are no nodes in your fleet yet: add them first (option 6)."; return 0
+  fi
+  if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    warn "The dashboard needs Python 3.8 or newer: get it from https://www.python.org/downloads/"; return 0
+  fi
+  local_fetch demos-fleet.py "$dir/demos-fleet.py"
+  python3 "$dir/demos-fleet.py" web || warn "The dashboard stopped early (see the message above)."
+}
+
 # ---------------------------------------------------------------------------- 1. set up a node
 setup_node() {
   if [[ -n "$LOCAL" ]]; then
@@ -582,8 +595,9 @@ while :; do
     printf '\033[90m    8) Stake Node NFT   Coming Soon!\033[0m\n'
     printf '\033[90m    9) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
+  echo "   10) Node dashboard (live web page of your fleet, on this computer)"
   echo "    q) Quit"
-  read -rp "  Choose 1-9 or q: " CHOICE
+  read -rp "  Choose 1-10 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -599,7 +613,8 @@ while :; do
        else
          run_addon "$ACT"
        fi ;;
+    10) dashboard ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 9, or q." ;;
+    *) warn "Type a number from 1 to 10, or q." ;;
   esac
 done
