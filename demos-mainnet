@@ -456,6 +456,8 @@ if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" && "${DEMOS_NEW_KEY:-}" != yes
     [[ "$OLD_ADDR" == "$NEW_ADDR" ]] \
       || die "The addresses don't match, so this is not the key your node uses. Nothing was changed. Copy the right key to ~/node/.demos_identity, then run this again."
     ok "Identity verified: the node keeps its address"
+  elif [[ "${DEMOS_UNVERIFIED_OK:-}" == yes ]]; then
+    warn "The identity couldn't be verified. After the node starts, check its address is the one you expect."
   elif [[ "$CHECK_ONLY" == yes ]]; then
     warn "The identity can't be verified automatically. You'll be asked before anything is installed."
   else
