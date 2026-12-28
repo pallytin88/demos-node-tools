@@ -1995,6 +1995,7 @@ Settings live in ~/.demos-monitor.env (KEY=VALUE lines). See the guide, section 
 import fcntl
 import json
 import os
+import random
 import socket
 import subprocess
 import sys
@@ -2357,6 +2358,41 @@ def answer_commands(cfg, path):
         send_telegram(cfg, status_text(cfg))
 
 
+def check_commands(cfg):
+    """Says why /status is or isn't answered by this node. Changes nothing."""
+    print(f"Node name in replies: {cfg['NODE_NAME']}")
+    try:
+        cron = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        cron = ""
+    listening = any("demos-monitor --listen" in l and not l.startswith("#") for l in cron.splitlines())
+    print(f"Listener scheduled:   {'yes' if listening else 'NO (it is added within 2 minutes of the scheduled check running)'}")
+    if cfg["COMMANDS"].lower() == "no":
+        print("Commands are turned off (COMMANDS=no in the settings file).")
+    if not (cfg["TELEGRAM_BOT_TOKEN"] and cfg["TELEGRAM_CHAT_ID"]):
+        print("Telegram isn't set up on this node: launcher option 5.")
+        return
+    print(f"Answers chat ID:      {cfg['TELEGRAM_CHAT_ID']}")
+    try:
+        updates = http_json(f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}/getUpdates?offset=-20&timeout=0")["result"]
+    except urllib.error.HTTPError as err:
+        try:
+            why = json.loads(err.read().decode("utf-8")).get("description", "")
+        except (ValueError, OSError):
+            why = ""
+        print(f"Telegram refused:     {err.code} {why}")
+        return
+    except (urllib.error.URLError, OSError, ValueError, KeyError) as err:
+        print(f"Couldn't reach Telegram: {err}")
+        return
+    asked = [u for u in updates if wants_status(cfg, u)]
+    chats = {str(((u.get("message") or u.get("channel_post") or {}).get("chat") or {}).get("id"))
+             for u in updates} - {"None", str(cfg["TELEGRAM_CHAT_ID"])}
+    print(f"Telegram:             reachable, {len(asked)} recent /status from your chat")
+    if chats:
+        print(f"Messages from other chats (ignored): {', '.join(sorted(chats))}")
+
+
 def listen(cfg):
     if cfg["COMMANDS"].lower() == "no" or not (cfg["TELEGRAM_BOT_TOKEN"] and cfg["TELEGRAM_CHAT_ID"]):
         return
@@ -2376,6 +2412,7 @@ def listen(cfg):
         except (urllib.error.URLError, OSError, ValueError):
             pass
     end = time.time() + LISTEN_SECONDS
+    time.sleep(random.uniform(0, POLL_SECONDS))   # nodes sharing a bot shouldn't all ask at once
     while True:
         try:
             answer_commands(cfg, path)
@@ -2383,7 +2420,7 @@ def listen(cfg):
             pass   # tried again in a few seconds; logging each failure would fill the log
         if time.time() + POLL_SECONDS >= end:
             return
-        time.sleep(POLL_SECONDS)
+        time.sleep(POLL_SECONDS + random.uniform(0, 1))
 
 
 def main():
@@ -2416,6 +2453,10 @@ def main():
                                 + (f"\n{line}" if line else "")
                                 + "\nSend /status here any time for the latest status.")
         sys.exit(0 if ok else 1)
+
+    if "--check-commands" in args:
+        check_commands(cfg)
+        return
 
     if "--listen" in args:
         listen(cfg)
