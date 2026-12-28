@@ -466,6 +466,20 @@ elif [[ -n "$CUR_BRANCH" ]]; then VERSION_DESC="keep current ($CUR_BRANCH)"
 elif [[ -d "$TARGET_DIR/.git" ]]; then VERSION_DESC="keep current (existing checkout)"
 else VERSION_DESC="repository default branch"; fi
 [[ "$EXISTING_NODE" == overwrite ]] && VERSION_DESC="fresh copy, $VERSION_DESC"
+# Overwrite and beta mainnet. Decided here, before anything on this server is changed or deleted.
+MAINNET_KEEP=no
+if [[ "$EXISTING_NODE" == overwrite ]]; then
+  # A node already on mainnet gets its settings back and goes on using its own data
+  if [[ "$OVERWRITE_KEEP_IDENTITY" == yes ]] \
+     && grep -qE '^EXPECTED_GENESIS_HASH=(0x)?d3a4b7aae29c6e35bdb58fed1f25ea03acb0c1d4d86caf6f7cc3958fdd4047c3' "$TARGET_DIR/.env" 2>/dev/null; then
+    MAINNET_KEEP=yes
+  elif [[ $MAINNET_INSTALL == yes ]] && command -v docker >/dev/null 2>&1; then
+    _vols="$(docker volume ls -q)" || die "Docker isn't answering, so this server's node data can't be checked. Nothing was changed."
+    if grep -qE '^demos_(pgdata|node_state)_54550$' <<< "$_vols"; then
+      die "Docker already holds data of a node on port 54550, which a fresh beta mainnet node would reuse. Nothing was changed. Keep the node instead, or ask the Demos team (don't delete the data: it may hold your node key)."
+    fi
+  fi
+fi
 SHOW_PORT=$NODE_PORT; SHOW_OMNI=$OMNI_PORT; SHOW_GOSSIP=$GOSSIP_PORT
 if [[ $MAINNET_INSTALL == yes ]]; then
   VERSION_DESC="beta mainnet (mainbeta)"; SHOW_PORT=54550; SHOW_OMNI=54551; SHOW_GOSSIP=10095
@@ -863,7 +877,7 @@ fi
 if [[ -n "$OVERWRITE_BACKUP" && "$OVERWRITE_KEEP_IDENTITY" == yes ]]; then
   # Beta mainnet: only the node key moves over (Demos team); the old .env and peer list stay in the backup
   _carry=(.demos_identity .demos_identity_testnet .env demos_peerlist.json)
-  [[ $MAINNET_INSTALL == yes ]] && _carry=(.demos_identity .demos_identity_testnet)
+  [[ $MAINNET_INSTALL == yes && $MAINNET_KEEP == no ]] && _carry=(.demos_identity .demos_identity_testnet)
   for _f in "${_carry[@]}"; do
     if [[ -f "$OVERWRITE_BACKUP/$_f" ]]; then
       cp -p "$OVERWRITE_BACKUP/$_f" "$NODE_DIR/$_f"; chown "$NODE_USER:$NODE_USER" "$NODE_DIR/$_f"
@@ -3538,7 +3552,9 @@ if [[ $MAINNET_INSTALL == yes ]]; then
   if [[ -f "$MAINNET_CONF" && -f /usr/local/share/demos/mainnet_peerlist.json ]]; then
     echo "  It may ask for $NODE_USER's password (to open the mainnet ports)."
     # stdin closed on purpose: the move then runs without asking "switch now?"
-    as_user "cd ~ && /usr/local/bin/demos-mainnet $MAINNET_CONF </dev/null" || warn "The move stopped with an error (see above)."
+    # A new identity was asked for: don't bring back the old key that Docker may still hold
+    _new=""; [[ "$EXISTING_NODE" == overwrite && "$OVERWRITE_KEEP_IDENTITY" == no ]] && _new="DEMOS_NEW_KEY=yes "
+    as_user "cd ~ && ${_new}/usr/local/bin/demos-mainnet $MAINNET_CONF </dev/null" || warn "The move stopped with an error (see above)."
     NODE_HOME="$(getent passwd "$NODE_USER" | cut -d: -f6)"
     if grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env" && [[ -x "$NODE_HOME/start-mainnet.sh" ]]; then MOVED=yes; fi
   else

@@ -392,7 +392,7 @@ fi
 
 # A Docker node can hold its key only inside Docker: find it, so the address stays the same
 VOL_ID=""
-if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" ]]; then
+if [[ "$NEW_FOLDER" == yes && -z "$IDENTITY_FILE" && "${DEMOS_NEW_KEY:-}" != yes ]]; then
   for v in $(grep '^demos_node_state' <<< "$VOLS" || true); do
     id="$(docker run --rm -v "$v:/state:ro" alpine sh -c '[ ! -f /state/.demos_identity ] || cat /state/.demos_identity')" \
       || die "Couldn't read the node key in Docker volume $v. Nothing was changed."
@@ -437,7 +437,9 @@ if [[ "$CHECK_ONLY" != yes ]]; then
   shopt -s nullglob dotglob
   for f in .env demos_peerlist.json .demos_identity* "$HOME/.demos-monitor.env"; do [[ -e "$f" ]] && cp -p "$f" "$BACKUP/"; done
   shopt -u nullglob dotglob
-  [[ "$NEW_FOLDER" == yes ]] || echo "$FROM $BACKUP" > "$LAST_FILE"
+  # A later run must not forget where an earlier move kept the old node (rollback needs it)
+  prev="$(cut -d' ' -f2- "$LAST_FILE" 2>/dev/null || true)"
+  [[ "$NEW_FOLDER" == yes || ( -n "$prev" && -f "$prev/old-folder" ) ]] || echo "$FROM $BACKUP" > "$LAST_FILE"
   ok "Saved to $BACKUP (undo later with: demos-switch rollback)"
 fi
 
