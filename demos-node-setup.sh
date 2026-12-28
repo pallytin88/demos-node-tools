@@ -334,6 +334,14 @@ if [[ -d "$TARGET_DIR/.git" || -f "$TARGET_DIR/.demos_identity" ]]; then
 else
   EXISTING_NODE=""
 fi
+if [[ "$EXISTING_NODE" == keep ]] && grep -qE '^EXPOSED_URL=.*:54550' "$TARGET_DIR/.env" 2>/dev/null; then
+  echo
+  warn "This server already runs a beta mainnet node. Setup doesn't run again on top of it, because"
+  warn "that would change its settings and restart Docker, taking the node offline."
+  echo "  For tool updates use  sudo demos-update , for security settings the launcher's option 8."
+  echo "  Nothing was changed."
+  exit 0
+fi
 for _d in "${EXISTING_DIRS[@]}"; do
   if [[ "$_d" != "$TARGET_DIR" ]]; then
     warn "There's also a node in $_d. Two nodes on one VPS use the same ports, so only one can run at a time."
@@ -430,42 +438,38 @@ else
   case "${AUTO_UPDATE,,}" in no|n|false|0) AUTO_UPDATE=no ;; *) AUTO_UPDATE=yes ;; esac
 fi
 
-# Which branch: new installs and fresh copies use testnet; an existing node keeps its branch, except
-# a node on mainbeta that was never moved to mainnet with demos-mainnet (it can't join yet)
-CLEAN_START=""; BRANCH_NOTE=""
+# Beta mainnet: new installs and fresh copies go straight there (installed, then moved with
+# demos-mainnet as the last step). An existing node keeps its branch; NODE_BRANCH=testnet or
+# NODE_COMMIT in a settings file still gives a testnet install.
+CLEAN_START=""; BRANCH_NOTE=""; MAINNET_INSTALL=no
 CUR_BRANCH=""
 if [[ -d "$TARGET_DIR/.git" ]] && id "$NODE_USER" >/dev/null 2>&1; then
   CUR_BRANCH="$(runuser -u "$NODE_USER" -- git -C "$TARGET_DIR" branch --show-current 2>/dev/null || true)"
 fi
 UNSWITCHED_MAINBETA=no
 [[ "$CUR_BRANCH" == mainbeta && ! -f "${TARGET_HOME:-/home/$NODE_USER}/start-mainnet.sh" ]] && UNSWITCHED_MAINBETA=yes
+FRESH=no
+[[ ! -d "$TARGET_DIR/.git" || "$EXISTING_NODE" == overwrite ]] && FRESH=yes
 if [[ -z "$NODE_COMMIT" ]]; then
-  if [[ "$EXISTING_NODE" == overwrite && "$NODE_BRANCH" == mainbeta && $UNSWITCHED_MAINBETA == yes ]]; then
-    NODE_BRANCH="$DEFAULT_NODE_BRANCH"; BRANCH_NOTE=" (was mainbeta; beta mainnet isn't open yet)"
-  elif [[ -z "$NODE_BRANCH" && ( ! -d "$TARGET_DIR/.git" || "$EXISTING_NODE" == overwrite ) ]]; then
-    NODE_BRANCH="$DEFAULT_NODE_BRANCH"; BRANCH_NOTE=" (until beta mainnet opens)"
+  if [[ -z "$NODE_BRANCH" && $FRESH == yes ]]; then
+    NODE_BRANCH="$DEFAULT_NODE_BRANCH"; MAINNET_INSTALL=yes
+  elif [[ "$NODE_BRANCH" == mainbeta && ( $FRESH == yes || $UNSWITCHED_MAINBETA == yes ) ]]; then
+    MAINNET_INSTALL=yes
   elif [[ -z "$NODE_BRANCH" && $UNSWITCHED_MAINBETA == yes ]]; then
-    echo
-    warn "This node is on the beta mainnet branch (mainbeta), but it was never moved to mainnet"
-    warn "with demos-mainnet. Other validators can't join beta mainnet yet, so it can't take part."
-    if [[ -n "$CONFIG_FILE" ]]; then
-      warn "Left on mainbeta (settings file). Set NODE_BRANCH=testnet to move it."
-    else
-      echo "  Moving it to testnet keeps its identity and settings, and starts it with a fresh"
-      echo "  database (the two chains' data don't mix). You can move it to beta mainnet later."
-      _m="$(ask "Move this node to testnet now? (yes/no)" "yes")"
-      if [[ "${_m,,}" != n* ]]; then
-        NODE_BRANCH="$DEFAULT_NODE_BRANCH"; CLEAN_START=yes; BRANCH_NOTE=" (moved from mainbeta; fresh database)"
-      fi
-    fi
+    MAINNET_INSTALL=yes   # an earlier move didn't finish: do it now
   fi
 fi
+[[ $MAINNET_INSTALL == yes ]] && REFERENCE_URLS="${REFERENCE_URLS//:53550/:54550}"
 if [[ -n "$NODE_COMMIT" ]]; then VERSION_DESC="commit $NODE_COMMIT"
 elif [[ -n "$NODE_BRANCH" ]]; then VERSION_DESC="branch $NODE_BRANCH$BRANCH_NOTE"
 elif [[ -n "$CUR_BRANCH" ]]; then VERSION_DESC="keep current ($CUR_BRANCH)"
 elif [[ -d "$TARGET_DIR/.git" ]]; then VERSION_DESC="keep current (existing checkout)"
 else VERSION_DESC="repository default branch"; fi
 [[ "$EXISTING_NODE" == overwrite ]] && VERSION_DESC="fresh copy, $VERSION_DESC"
+SHOW_PORT=$NODE_PORT; SHOW_OMNI=$OMNI_PORT; SHOW_GOSSIP=$GOSSIP_PORT
+if [[ $MAINNET_INSTALL == yes ]]; then
+  VERSION_DESC="beta mainnet (mainbeta)"; SHOW_PORT=54550; SHOW_OMNI=54551; SHOW_GOSSIP=10095
+fi
 
 cat <<EOF
 
@@ -475,9 +479,9 @@ cat <<EOF
   Node name      : ${NODE_NAME:-$(hostname) (unchanged)}
   SSH port       : $SSH_PORT  (currently $CURRENT_SSH_PORT)
   Public IP      : $PUBLIC_IP
-  Node URL       : http://$PUBLIC_IP:$NODE_PORT
+  Node URL       : http://$PUBLIC_IP:$SHOW_PORT
   Node version   : $VERSION_DESC
-  Peer ports     : $NODE_PORT$([[ $OPEN_OMNI == yes ]] && echo ", $OMNI_PORT (OmniProtocol), $GOSSIP_PORT (gossip)")
+  Peer ports     : $SHOW_PORT$([[ $OPEN_OMNI == yes ]] && echo ", $SHOW_OMNI (OmniProtocol), $SHOW_GOSSIP (gossip)")
   Telegram alerts: $([[ -n "$TG_TOKEN" ]] && echo "yes" || echo "not now (add later in ~/.demos-monitor.env)")
   Cross-checks   : ${REFERENCE_URLS:-none}
   Tool updates   : $(if [[ $TOOLS_SET == no ]]; then echo "by hand (no GitHub repository set)"; elif [[ $AUTO_UPDATE == yes ]]; then echo "automatic, daily"; else echo "by hand: sudo demos-update"; fi)
@@ -653,7 +657,7 @@ elif [[ -s /root/.ssh/authorized_keys ]] && preset_yes "$COPY_ROOT_KEY" "Copy ro
   ok "SSH key copied"
 else
   warn "$NODE_USER has no SSH key yet. From YOUR computer run:  ssh-copy-id -p $CURRENT_SSH_PORT $NODE_USER@$PUBLIC_IP"
-  warn "SSH hardening (step 15) will be skipped until a key exists. Re-run this script afterwards."
+  warn "SSH hardening (step 15) will be skipped until a key exists. Turn it on later with the launcher's option 8."
 fi
 
 # ----------------------------------------------------------------------------- 3. docker
@@ -971,6 +975,10 @@ cat > "$USER_HOME/start-node.sh" <<'EOF'
 # Starts the Demos node with EXPOSED_URL taken from ~/node/.env
 export PATH="$HOME/.bun/bin:$HOME/.cargo/bin:$PATH"
 cd ~/node || exit 1
+# A beta mainnet node runs in Docker: hand over, so a second copy of it is never started
+if grep -qE '^EXPOSED_URL=.*:54550' .env 2>/dev/null && [ -x "$HOME/start-mainnet.sh" ]; then
+  exec "$HOME/start-mainnet.sh" "$@"
+fi
 URL=$(grep -E '^EXPOSED_URL=' .env | tail -n 1 | cut -d= -f2- | sed 's/^"//; s/"$//')
 if [ -z "$URL" ]; then
   echo "EXPOSED_URL is missing in ~/node/.env (see guide step 4.4)"
@@ -3319,6 +3327,22 @@ EOF
   fi
 fi
 
+# ----------------------------------------------------------------------------- beta mainnet
+MOVED=no
+if [[ $MAINNET_INSTALL == yes ]]; then
+  info "Moving the new node to beta mainnet"
+  MAINNET_CONF=/usr/local/share/demos/mainnet.conf
+  if [[ -f "$MAINNET_CONF" && -f /usr/local/share/demos/mainnet_peerlist.json ]]; then
+    echo "  It may ask for $NODE_USER's password (to open the mainnet ports)."
+    # stdin closed on purpose: the move then runs without asking "switch now?"
+    as_user "cd ~ && /usr/local/bin/demos-mainnet $MAINNET_CONF </dev/null" || warn "The move stopped with an error (see above)."
+    NODE_HOME="$(getent passwd "$NODE_USER" | cut -d: -f6)"
+    if grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env" && [[ -x "$NODE_HOME/start-mainnet.sh" ]]; then MOVED=yes; fi
+  else
+    warn "The beta mainnet settings weren't downloaded, so the node wasn't moved."
+  fi
+fi
+
 # ----------------------------------------------------------------------------- summary
 SSH_CMD="ssh $NODE_USER@$PUBLIC_IP"
 if [[ "$SSH_PORT" != "22" ]]; then SSH_CMD="ssh -p $SSH_PORT $NODE_USER@$PUBLIC_IP"; fi
@@ -3354,6 +3378,36 @@ if [[ "$SSH_HARDENED" == "yes" || "$CURRENT_SSH_PORT" != "$SSH_PORT" ]]; then
       sudo demos-guard remove $CURRENT_SSH_PORT
 EOF
 fi
+if [[ $MAINNET_INSTALL == yes && $MOVED == yes ]]; then
+  cat <<EOF
+
+=============================================================================
+  TO RUN YOUR NODE  (beta mainnet)
+=============================================================================
+  1. Log in:                  $SSH_CMD
+  2. Open a session:          byobu
+  3. Start the node:          ~/start-mainnet.sh
+                              The first start builds it: several minutes. F6 leaves it running.
+  4. DEMOS NFT HOLDERS: after syncing has completed (check via TG bot: send /status,
+     or use the command:  demos-mainnet status), choose 9 "Stake Node NFT" in the launcher.
+
+  Back up your node key off this server:  ~/node/.demos_identity
+  Tool updates:  sudo demos-update
+=============================================================================
+EOF
+  exit 0
+elif [[ $MAINNET_INSTALL == yes ]]; then
+  cat <<EOF
+
+=============================================================================
+  THE NODE IS INSTALLED, BUT NOT ON BETA MAINNET YET
+=============================================================================
+  Fix what the messages above say, then in the launcher choose 10 "Move to Beta Mainnet".
+  Don't start the node before that.
+=============================================================================
+EOF
+  exit 0
+fi
 cat <<EOF
 
   Next steps (as $NODE_USER, in a new login so the docker group applies):
@@ -3380,7 +3434,7 @@ cat <<EOF
  11. Audit log:         sudo ausearch -k demos_identity -i         (who read or changed the identity)
                         sudo aureport --summary                    (overview; guide 8.5)
  12. Switch version:    stop the node, then: demos-switch BRANCH   (guide 4.10)
- 13. Beta mainnet:      needs a Demos Node NFT. In the launcher, choose 9 "Stake Node NFT".
+ 13. Beta mainnet:      in the launcher, choose 10 "Move to Beta Mainnet".
  14. Tool updates:      sudo demos-update --status    (where updates come from, last check)
                         sudo demos-update             (update now; the node is not touched)
                         A container that must be public (only if the Demos team says so)
@@ -3391,7 +3445,7 @@ cat <<EOF
   Several nodes: run this script on each VPS, keep them on the same branch or commit,
   and give each its own identity (guide section 9).
 
-  Beta mainnet: in the launcher, choose 9 "Stake Node NFT".
+  Beta mainnet: in the launcher, choose 10 "Move to Beta Mainnet".
 EOF
 
 # Printed last, so the commands to run the node are on screen when setup ends
@@ -3405,10 +3459,7 @@ cat <<EOF
   3. Start the node:          ~/start-node.sh
   Press F6 to leave it running. To check on it:  demos-monitor --status
 
-  4. DEMOS NFT HOLDERS (beta mainnet validator). This install is on testnet, so:
-       a. In the launcher, choose 9 "Stake Node NFT" to move this server to beta mainnet.
-       b. Start it in byobu:  ~/start-mainnet.sh     (instead of step 3)
-       c. After syncing has completed (check via TG bot: send /status,
-          or use the command:  demos-mainnet status), choose 9 again to stake your NFT.
+  4. DEMOS NFT holders: this node is on testnet. In the launcher choose 10 "Move to Beta
+     Mainnet" first; after syncing has completed, choose 9 "Stake Node NFT".
 =============================================================================
 EOF

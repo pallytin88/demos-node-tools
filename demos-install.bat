@@ -51,11 +51,14 @@ echo     6^) Link my nodes ^(each one watches the others^)
 echo     7^) Add a VPS to my fleet
 echo     8^) Augment node security ^(see what is on for each server, and turn items on or off^)
 if "%MAINNET_OPEN%"=="yes" echo     9^) Stake Node NFT
+if "%MAINNET_OPEN%"=="yes" echo    10^) Move to Beta Mainnet ^(for nodes on testnet^)
 if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Stake Node NFT   Coming Soon!%ESC%[0m
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Stake Node NFT   Coming Soon!
+if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m   10^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
+if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo    10^) Move to Beta Mainnet   Coming Soon!
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-9 or q: "
+set /p "CHOICE=  Choose 1-10 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -64,7 +67,8 @@ if "%CHOICE%"=="5" goto :telegram
 if "%CHOICE%"=="6" goto :linknodes
 if "%CHOICE%"=="7" goto :addfleet
 if "%CHOICE%"=="8" goto :security
-if "%CHOICE%"=="9" goto :mainnet
+if "%CHOICE%"=="9" goto :stake
+if "%CHOICE%"=="10" goto :mainnet
 if /i "%CHOICE%"=="q" goto :end
 echo   Type a number from 1 to 9, or q.
 goto :menu
@@ -164,9 +168,9 @@ ssh -t %OPTS% %LOGIN%@%IP% "command -v tmux >/dev/null || { echo Installing tmux
 echo.
 echo   Back on your computer. To run the node:
 echo     1. Log in as your node user, then run:  byobu
-echo     2. Start the node:  ~/start-node.sh   ^(F6 leaves it running^)
-echo   DEMOS NFT holders: instead, choose 9 to move to beta mainnet, run ~/start-mainnet.sh in byobu,
-echo   and after syncing has completed ^(TG bot /status, or demos-mainnet status^) choose 9 again to stake.
+echo     2. Start the node:  ~/start-mainnet.sh   ^(F6 leaves it running^)
+echo   DEMOS NFT holders: after syncing has completed ^(TG bot /status, or demos-mainnet status^),
+echo   choose 9 to stake your NFT.
 goto :end
 
 rem ============================================================== 2. check a node for updates
@@ -292,7 +296,7 @@ set /p "DEFUSER=  Node user on your VPSs (the same on all of them) [demos]: "
 >>"%FCONF%" echo branch =
 >>"%FCONF%" echo commit =
 >>"%FCONF%" echo open_omni = yes
->>"%FCONF%" echo node_port = 53550
+>>"%FCONF%" echo node_port = 54550
 >>"%FCONF%" echo copy_root_key = yes
 >>"%FCONF%" echo harden_ssh = yes
 >>"%FCONF%" echo telegram_bot_token =
@@ -404,8 +408,12 @@ if not defined URLS set "URLS=http://%~1:%~2"
 exit /b 0
 
 rem ========================================================================= 7. beta mainnet
+:stake
+set "ADDON=stake"
+goto :gate
 :mainnet
 set "ADDON=mainnet"
+:gate
 if "%MAINNET_OPEN%"=="yes" goto :addon
 echo   Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is.
 set "ANS=n"
@@ -418,7 +426,7 @@ rem ========================================================================= su
 rem Reads fleet.conf: [fleet] defaults, then one [name] section per node
 set "FDU=user"
 set "FDP=22"
-set "FDNP=53550"
+set "FDNP=54550"
 set "SEC="
 set "NIP="
 set "NUSR="
@@ -509,7 +517,7 @@ powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [v
 if not defined READY exit /b 0
 echo.
 echo   *** Ready to stake on node:%READY% ***
-echo   To take a seat, log in to that server and run:  demos-mainnet stake
+echo   To take a seat: choose 9 and pick that server.
 powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [void][System.Windows.MessageBox]::Show('Ready to stake on node: ' + $env:READY.Trim(), 'Demos Node Launcher')" >nul 2>nul
 exit /b 0
 

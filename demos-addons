@@ -671,7 +671,7 @@ configure() {
   command -v python3 >/dev/null || apt_install python3
   if [[ -f "$USER_HOME/start-mainnet.sh" ]]; then
     warn "This node runs beta mainnet: its settings come from ~/demos-seed/mainnet.conf."
-    echo "  Change them there (or use 'Stake Node NFT' again), then run demos-mainnet."
+    echo "  Change them there (or use 'Move to Beta Mainnet' again), then run demos-mainnet."
     return 0
   fi
   local env="$NODE_DIR/.env" example="" e added="" k ip
@@ -730,8 +730,35 @@ configure() {
 }
 
 # ============================================================================ mainnet
+stake() {
+  say "Stake Node NFT"
+  pick_node_user
+  [[ -d "$NODE_DIR/.git" ]] || die "There's no node at $NODE_DIR. Set the node up first."
+  fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
+  if ! grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env" 2>/dev/null; then
+    warn "This node is still on testnet. Choose 10 (Move to Beta Mainnet) first."
+    return 0
+  fi
+  local word
+  while :; do
+    runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
+    word="$(runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status --brief" 2>/dev/null || true)"
+    case "$word" in
+      VALIDATING|LEAVING) ok "This node already holds a validator seat: nothing to do."; return 0 ;;
+      READY) runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet stake" || true; return 0 ;;
+    esac
+    if [[ "$word" == DOWN ]]; then
+      warn "Start the node first: log in as $NODE_USER, run byobu, then ~/start-mainnet.sh"
+      [[ -s "$NODE_DIR/.demos_identity" ]] || echo "  It has no node key yet. Before starting it, run:  demos-mainnet new-key"
+    else
+      echo "  Staking opens once the node has finished syncing."
+    fi
+    [[ -z "$(ask "Enter to finish, r to check again:" "")" ]] && return 0
+  done
+}
+
 mainnet() {
-  say "Stake Node NFT (beta mainnet)"
+  say "Move to Beta Mainnet"
   pick_node_user
   [[ -d "$NODE_DIR/.git" ]] || die "There's no node at $NODE_DIR. Set the node up first."
   command -v python3 >/dev/null || apt_install python3
@@ -739,21 +766,15 @@ mainnet() {
   # Latest signed demos-mainnet (this also loads the signed file list), then the open/closed status
   fetch_verified demos-mainnet /usr/local/bin/demos-mainnet 755
   # Already moved: show where it stands instead of moving it again
-  if [[ -f "$NODE_DIR/.env" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; then
+  if [[ -f "$NODE_DIR/.env" && -f "$USER_HOME/start-mainnet.sh" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; then
     say "Beta mainnet status"
-    while :; do
-      runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
-      [[ -z "$(ask "Enter to finish, r to check again:" "")" ]] && break
-    done
+    runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status" || true
+    echo "  To stake a Demos Node NFT, use option 9 (Stake Node NFT)."
     case "$(runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet status --brief" 2>/dev/null || true)" in
       VALIDATING|LEAVING)
-        warn "This node holds a validator seat, so there's nothing to stake or move. Keep it running."
+        warn "This node holds a validator seat, so there's nothing to move. Keep it running."
         return 0 ;;
-      DOWN) warn "The node is not running. Start it as $NODE_USER with:  ~/start-mainnet.sh -d" ;;
     esac
-    if yes_no "See which NFTs in your wallet can stake this node? [y/N]:" n; then
-      runuser -u "$NODE_USER" -- bash -lc "cd ~ && demos-mainnet stake" || true
-    fi
     yes_no "Run the move again (only to change its settings)? [y/N]:" n || return 0
   fi
   local open=no
@@ -766,9 +787,8 @@ mainnet() {
     echo "  Only continue if the Demos team has told you that your node can join now."
     [[ "$(ask "Type JOIN to continue (anything else cancels):" "")" == JOIN ]] || { echo "  Cancelled. Nothing was changed."; return 0; }
   elif ! { [[ -f "$NODE_DIR/.env" ]] && grep -qE '^EXPOSED_URL=.*:54550' "$NODE_DIR/.env"; }; then
-    echo "  To stake, you need an approved Demos Node NFT in a Solana wallet. Each NFT backs one node."
-    echo "  This stops your testnet node and moves it to beta mainnet. Once it has synced,"
-    echo "  choose this option again to stake your NFT."
+    echo "  This stops your testnet node and moves it to beta mainnet. To validate there you"
+    echo "  need an approved Demos Node NFT: stake it with option 9 once the node has synced."
     yes_no "Move this node to beta mainnet? [y/N]:" n || { echo "  Cancelled. Nothing was changed."; return 0; }
   fi
 
@@ -832,7 +852,7 @@ mainnet() {
   echo "  Start it as $NODE_USER:  byobu, then ~/start-mainnet.sh"
   echo "  The first start builds the Docker image, which takes several minutes."
   echo "  Check progress any time: choose this option again, or run  demos-mainnet status"
-  echo "  Once it says Synced, choose this option again to stake your NFT."
+  echo "  Demos NFT holders: once it says Synced, choose 9 (Stake Node NFT)."
   echo "  In your fleet, set  node_port = 54550  for this node. To go back: demos-switch rollback"
   return 0
 }
@@ -873,7 +893,7 @@ link() {
   if [[ -n "$list" ]]; then
     IFS=',' read -ra parts <<< "$list"
     for r in "${parts[@]}"; do
-      if curl -fsS --max-time 8 "$r/info" >/dev/null 2>&1; then ok "$r answers"
+      if curl -fsS --max-time 8 "$r/publickey" >/dev/null 2>&1; then ok "$r answers"
       else warn "$r doesn't answer right now (offline, or its port is closed); linked anyway"; fi
     done
   fi
@@ -889,6 +909,7 @@ case "${1:-}" in
   configure) configure ;;
   link) link ;;
   mainnet) mainnet ;;
+  stake) stake ;;
   telegram) telegram ;;
   harden) harden ;;
   *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;

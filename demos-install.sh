@@ -207,9 +207,9 @@ EOF
   echo
   ok "Back on your computer. To run the node:"
   echo "      1. Log in as your node user, then run:  byobu"
-  echo "      2. Start the node:  ~/start-node.sh   (F6 leaves it running)"
-  echo "    DEMOS NFT holders: instead, choose 9 to move to beta mainnet, run ~/start-mainnet.sh in byobu,"
-  echo "    and after syncing has completed (TG bot /status, or demos-mainnet status) choose 9 again to stake."
+  echo "      2. Start the node:  ~/start-mainnet.sh   (F6 leaves it running)"
+  echo "    DEMOS NFT holders: after syncing has completed (TG bot /status, or demos-mainnet status),"
+  echo "    choose 9 to stake your NFT."
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
@@ -332,7 +332,7 @@ ssh_port = 22
 branch =
 commit =
 open_omni = yes
-node_port = 53550
+node_port = 54550
 copy_root_key = yes
 harden_ssh = yes
 telegram_bot_token =
@@ -388,7 +388,7 @@ fleet_nodes() {  # prints "name ip user ssh-port node-port" for each node in fle
     { k = $1; gsub(/^[ \t]+/, "", k); v = $2; gsub(/[ \t\r]+$/, "", v)
       if (sec == "fleet") { if (k == "node_user") du = v; if (k == "ssh_port") dp = v; if (k == "node_port" && v != "") dnp = v }
       else { if (k == "ip") ip = v; if (k == "node_user") u = v; if (k == "ssh_port") p = v; if (k == "node_port") np = v } }
-    END { flush() }' du=user dp=22 dnp=53550 "$1"
+    END { flush() }' du=user dp=22 dnp=54550 "$1"
 }
 
 fleet_auto_update() {
@@ -543,7 +543,7 @@ ready_check() {
   if [[ -n "$ready" ]]; then
     msg="${msg}Ready to stake on node:$ready"
     printf '\n  \033[1;32m*** Ready to stake on node:%s ***\033[0m\n' "$ready"
-    echo "  To take a seat, log in to that server and run:  demos-mainnet stake"
+    echo "  To take a seat: choose 9 and pick that server."
   fi
   if command -v osascript >/dev/null; then
     osascript -e "display dialog \"$msg\" with title \"Demos Node Launcher\" buttons {\"OK\"} default button 1 giving up after 60" >/dev/null 2>&1 || true
@@ -574,11 +574,13 @@ while :; do
   echo "    8) Augment node security (see what is on for each server, and turn items on or off)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
     echo "    9) Stake Node NFT"
+    echo "   10) Move to Beta Mainnet (for nodes on testnet)"
   else
     printf '\033[90m    9) Stake Node NFT   Coming Soon!\033[0m\n'
+    printf '\033[90m   10) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
   echo "    q) Quit"
-  read -rp "  Choose 1-9 or q: " CHOICE
+  read -rp "  Choose 1-10 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -588,13 +590,14 @@ while :; do
     6) link_nodes ;;
     7) add_to_fleet ;;
     8) node_security ;;
-    9) if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
+    9|10) if [[ "$CHOICE" == 9 ]]; then ACT=stake; else ACT=mainnet; fi
+       if [[ "${MAINNET_OPEN:-no}" != yes ]]; then
          warn "Coming soon: beta mainnet isn't open to other validators yet. The Demos team will announce when it is."
-         yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon mainnet
+         yes_no "Has the Demos team told you that your node can join now? [y/N]:" n && run_addon "$ACT"
        else
-         run_addon mainnet
+         run_addon "$ACT"
        fi ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 9, or q." ;;
+    *) warn "Type a number from 1 to 10, or q." ;;
   esac
 done

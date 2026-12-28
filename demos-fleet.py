@@ -198,9 +198,33 @@ def mask(text):
 # ----------------------------------------------------------------------------- node info
 def fetch_info(ip, timeout=8, port=NODE_PORT):
     url = f"http://{ip}:{port}/info"
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "demos-fleet"}),
-                                timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    def get(address, body=None):
+        headers = {"User-Agent": "demos-fleet", "Content-Type": "application/json"}
+        with urllib.request.urlopen(urllib.request.Request(address, data=body, headers=headers),
+                                    timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        return get(url)
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+    # Beta mainnet refuses /info without a gateway: read the same facts from the open calls
+    base = f"http://{ip}:{port}"
+
+    def call(message):
+        body = {"method": "nodeCall", "params": [{"message": message, "data": {}, "muid": "f"}]}
+        return get(base, json.dumps(body).encode()).get("response")
+
+    me, block, peers = get(base + "/publickey"), call("getLastBlockNumber"), call("getPeerlist") or []
+    try:
+        ready = get(base + "/health").get("ready")
+    except (urllib.error.URLError, OSError, ValueError):
+        ready = None
+    mine = {"identity": me, "sync": {"block": block}, "status": {"ready": ready}}
+    url = next((((p.get("connection") or {}).get("string", "")) for p in peers if p.get("identity") == me), "")
+    return {"identity": me, "version": "?", "connectionString": url,
+            "peerlist": [mine] + [p for p in peers if p.get("identity") != me]}
 
 
 def summarise(info):
