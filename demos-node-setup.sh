@@ -1514,7 +1514,8 @@ stake_steps() {  # stake_steps PORT MINT: show the signing page, take the pasted
   printf '\n  2. Open  http://localhost:%s/staking , connect your wallet, choose\n' "$port"
   echo "         $2"
   echo "     and press Sign proof."
-  printf '\n  3. Press "Copy command" on that page, paste it below and press Enter.\n'
+  printf '\n  3. Press "Copy command" on that page. Then copy this command and paste into your VPS,\n'
+  echo "     right here at the line below, and press Enter."
   echo "     (The signature on its own works too. Enter alone stops here.)"
   read -r -p "  Paste: " pasted </dev/tty || return 0
   [[ -n "$pasted" ]] || return 0
