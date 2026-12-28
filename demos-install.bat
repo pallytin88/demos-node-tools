@@ -46,7 +46,6 @@ echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
 echo     2^) Check for updates ^(your whole fleet, or one node^)
 echo     3^) Reconnect to a setup that's running
 echo     4^) Set up Telegram Monitoring
-echo     5^) Link my nodes ^(each one watches the others^)
 echo     6^) Add a VPS to my fleet
 echo     7^) Augment node security ^(see what is on for each server, and turn items on or off^)
 if "%MAINNET_OPEN%"=="yes" echo     8^) Stake Node NFT
@@ -65,7 +64,6 @@ if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
 if "%CHOICE%"=="4" goto :telegram
-if "%CHOICE%"=="5" goto :linknodes
 if "%CHOICE%"=="6" goto :addfleet
 if "%CHOICE%"=="7" goto :security
 if "%CHOICE%"=="8" goto :stake
@@ -268,6 +266,8 @@ echo ==^> Getting the helper on the VPS
 set "FETCHFILE=demos-addons"
 call :remotefetch || goto :addonfail
 ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons %ADDON%"
+rem linked nodes watch each other: no menu item needed for it
+if "%ADDON%"=="telegram" call :linkfleet
 goto :menu
 :addonfail
 echo   The download on the VPS failed ^(see the message above^).
@@ -401,9 +401,7 @@ goto :fleetkeydone
 :fleetkeyok
 echo   Your key logs in as %FUSER%@%IP%
 :fleetkeydone
-set "ANS=y"
-set /p "ANS=  Link all your fleet nodes to each other now (they watch each other's block height)? [Y/n]: "
-if /i not "%ANS:~0,1%"=="n" goto :linkfleet
+call :linkfleet
 echo.
 echo   The launcher updates every node in this file when you publish a new version.
 echo   The fleet tool ^(needs Python 3^) works from that folder too, for example:
@@ -416,22 +414,9 @@ goto :menu
 rem ===================================================================== 6. link my nodes
 rem Each node's health monitor compares its block height with the others (REFERENCE_URLS in
 rem ~/.demos-monitor.env, which belongs to the node user: no sudo needed).
-:linknodes
-if not defined LOCAL goto :linknodes2
-echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
-goto :menu
-:linknodes2
-echo   Linked nodes watch each other: the health monitor alerts you when a node falls behind
-echo   the others or stops answering.
-set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
-if not exist "%FCONF%" goto :linkone_node
-echo     a^) Link all nodes in your fleet to each other
-echo     o^) One node: type its other nodes' IPs yourself
-set "WHICH=a"
-set /p "WHICH=  Which? [a]: "
-if /i "%WHICH:~0,1%"=="o" goto :linkone_node
 :linkfleet
 set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" exit /b 0
 set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
 type nul > "%LISTFILE%"
 set "FLEETACTION=fleetlist"
@@ -439,19 +424,15 @@ call :fleetparse
 set "FLEETACTION="
 set "NCOUNT=0"
 for /f "usebackq" %%a in ("%LISTFILE%") do set /a NCOUNT+=1
-if %NCOUNT% LSS 2 goto :linktoofew
+if %NCOUNT% LSS 2 exit /b 0
 echo.
 echo ==^> Linking your fleet nodes to each other
 set "NOTLINKED="
+set "NOALERT="
 for /f "usebackq tokens=1-5" %%a in ("%LISTFILE%") do call :linkone %%a %%b %%c %%d %%e
 if defined NOTLINKED echo   Not linked:%NOTLINKED%
-goto :menu
-:linktoofew
-echo   Your fleet has only one node: add another one first ^(option 6^).
-goto :menu
-:linkone_node
-set "ADDON=link"
-goto :addon
+if defined NOALERT echo   No Telegram monitoring yet on:%NOALERT% ^(set it up with option 4 to include them^).
+exit /b 0
 
 :fleetlist
 >>"%LISTFILE%" echo %~1 %~2 %~3 %~4 %~5
@@ -465,9 +446,10 @@ ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=acc
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="0" echo   %~1 now watches: %URLS%
 if "%RC%"=="0" exit /b 0
-if "%RC%"=="20" echo   ! %~1: no health monitor for %~3 yet. Set up Telegram alerts on it first ^(option 4^).
+if "%RC%"=="20" set "NOALERT=%NOALERT% %~1"
+if "%RC%"=="20" exit /b 0
 if "%RC%"=="255" echo   ! %~1 ^(%~2^): couldn't log in as %~3.
-if not "%RC%"=="20" if not "%RC%"=="255" echo   ! %~1: couldn't change its settings.
+if not "%RC%"=="255" echo   ! %~1: couldn't change its settings.
 set "NOTLINKED=%NOTLINKED% %~1"
 exit /b 0
 

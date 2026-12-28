@@ -436,9 +436,7 @@ EOF
       else warn "It still doesn't log in. Check the IP, port, user and password, then add $name again (option 6)."; fi
     fi
   fi
-  if [[ $(fleet_nodes "$conf" | grep -c .) -ge 2 ]] && yes_no "Link all your fleet nodes to each other now (they watch each other's block height)? [Y/n]:" y; then
-    link_fleet "$(fleet_nodes "$conf")"
-  fi
+  auto_link
   echo
   echo "  Use the fleet tool (needs Python 3) from that folder, for example:"
   echo "      cd $dir && python3 demos-fleet.py status"
@@ -552,7 +550,7 @@ node_security() {
 # Each node's health monitor compares its block height with the others (REFERENCE_URLS in
 # ~/.demos-monitor.env, which belongs to the node user: no sudo needed).
 link_fleet() {
-  local nodes="$1" name ip user port others out linked=0 failed=""
+  local nodes="$1" name ip user port others out linked=0 failed="" noalert=""
   if [[ $(printf '%s\n' "$nodes" | grep -c .) -lt 2 ]]; then
     warn "Your fleet has only one node: add another one first (option 6)."; return 0
   fi
@@ -563,31 +561,27 @@ link_fleet() {
       "U='$others'; set -f; F=\$HOME/.demos-monitor.env; [ -f \$F ] || exit 20; if grep -q ^REFERENCE_URLS= \$F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=\$U# \$F; else echo REFERENCE_URLS=\$U >> \$F; fi" 2>&1) \
       && { ok "$name now watches: $others"; linked=$((linked + 1)); continue; }
     case $? in
-      20)  warn "$name: no health monitor for $user yet. Set up Telegram alerts on it first (option 4)." ;;
+      20)  noalert="$noalert $name"; continue ;;
       255) warn "$name ($ip): couldn't log in as $user." ;;
       *)   warn "$name: couldn't change its settings ($out)" ;;
     esac
     failed="$failed $name"
   done <<< "$nodes"
   ok "$linked node(s) linked"
+  [[ -z "$noalert" ]] || echo "  No Telegram monitoring yet on:$noalert (set it up with option 4 to include them)."
   [[ -n "$failed" ]] && echo "  Not linked:$failed"
   return 0
 }
 
-link_nodes() {
-  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+# Linking needs no menu item: it runs after Telegram Monitoring is set up and after a node is added
+auto_link() {
   local conf="$HOME/demos-fleet/fleet.conf" nodes=""
   [[ -f "$conf" ]] && nodes=$(fleet_nodes "$conf")
-  echo "  Linked nodes watch each other: the health monitor alerts you when a node falls behind"
-  echo "  the others or stops answering."
-  if [[ -n "$nodes" ]]; then
-    echo "    a) Link all $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet to each other"
-    echo "    o) One node: type its other nodes' IPs yourself"
-    local which; read -rp "  Which? [a]: " which
-    if [[ "${which:-a}" != [oO]* ]]; then link_fleet "$nodes"; return 0; fi
-  fi
-  run_addon link
+  [[ $(printf '%s\n' "$nodes" | grep -c .) -ge 2 ]] || return 0
+  link_fleet "$nodes"
 }
+
+telegram_setup() { run_addon telegram; auto_link; }
 
 # Says which fleet nodes have finished syncing on beta mainnet and aren't validating yet
 ready_check() {
@@ -759,7 +753,6 @@ while :; do
   echo "    2) Check for updates (your whole fleet, or one node)"
   echo "    3) Reconnect to a setup that's running"
   echo "    4) Set up Telegram Monitoring"
-  echo "    5) Link my nodes (each one watches the others)"
   echo "    6) Add a VPS to my fleet"
   echo "    7) Augment node security (see what is on for each server, and turn items on or off)"
   if [[ "${MAINNET_OPEN:-no}" == yes ]]; then
@@ -778,8 +771,7 @@ while :; do
     1) setup_node; exit 0 ;;
     2) check_updates ;;
     3) reconnect ;;
-    4) run_addon telegram ;;
-    5) link_nodes ;;
+    4) telegram_setup ;;
     6) add_to_fleet ;;
     7) node_security ;;
     8|9) if [[ "$CHOICE" == 8 ]]; then ACT=stake; else ACT=mainnet; fi
