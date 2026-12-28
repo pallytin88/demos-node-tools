@@ -1299,6 +1299,7 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 #   demos-mainnet ~/mainnet.conf          switch, using the values in that file
 #   demos-mainnet --check ~/mainnet.conf  check the file and the release, change nothing
 #   demos-mainnet status                  after the move: running, syncing, synced or validating
+#   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -1411,6 +1412,96 @@ brief_status() {  # one word for the launcher and monitor: NA DOWN SYNCING SYNCE
     *) echo SYNCED ;;
   esac
 }
+eligible_nfts() {  # eligible_nfts WALLET: one approved NFT mint per line, from the wallet's holdings
+  local key=""
+  key=$(sed -n 's/^HELIUS_API_KEY=//p' "$NODE_DIR/.env" 2>/dev/null | tail -n1 | tr -d "\"' \r")
+  HELIUS="$key" python3 - "$1" "$NODE_DIR/src/features/staking/nft-allowlist.json" <<'PY'
+import json, os, sys, urllib.request
+owner, listfile = sys.argv[1], sys.argv[2]
+allowed = set(json.load(open(listfile))["mints"])
+urls = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"]
+if os.environ.get("HELIUS"):
+    urls.insert(0, "https://mainnet.helius-rpc.com/?api-key=" + os.environ["HELIUS"])
+def accounts(program):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTokenAccountsByOwner",
+                       "params": [owner, {"programId": program}, {"encoding": "jsonParsed"}]}).encode()
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "demos-mainnet"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r)["result"]["value"]
+        except Exception:
+            continue
+    print("Couldn't read the wallet from Solana (wrong address, or the servers are busy).", file=sys.stderr)
+    sys.exit(1)
+held = set()
+for program in ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"):
+    for a in accounts(program):
+        info = a["account"]["data"]["parsed"]["info"]
+        if info["tokenAmount"]["amount"] == "1" and info["tokenAmount"]["decimals"] == 0:
+            held.add(info["mint"])
+for mint in sorted(held & allowed):
+    print(mint)
+PY
+}
+seat_of_mint() {  # seat_of_mint PORT MINT: the address holding a seat with it, "free", or nothing if unknown
+  docker exec -e M="$2" -e P="$1" "demos-node_$1" bun -e 'const r = await (await fetch("http://127.0.0.1:" + process.env.P, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({method: "nodeCall", params: [{message: "getValidatorByMint", data: {mint: process.env.M}, muid: "s"}]})})).json();
+if (r.result === 200) console.log(r.response && r.response.address ? r.response.address : "free")' 2>/dev/null || true
+}
+pick_nft() {
+  local port wallet found mint seat mine="" n=0 pick gateway
+  local mints=()
+  [[ -f "$NODE_DIR/src/features/staking/nft-allowlist.json" ]] || die "This node has no approved NFT list: move it to beta mainnet first."
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
+  echo "  Enter the PUBLIC address of the Solana wallet holding your node NFT."
+  echo "  Never type a seed phrase or private key here: nothing on this server needs it."
+  read -r -p "  Wallet address: " wallet </dev/tty || return 0
+  wallet="${wallet//[[:space:]]/}"
+  [[ -n "$wallet" ]] || return 0
+  [[ "$wallet" =~ ^[1-9A-HJ-NP-Za-km-z]{32,44}$ ]] || die "That isn't a wallet address (32 to 44 letters and numbers). If you pasted a private key, don't use it here."
+  echo "  Looking up the wallet..."
+  found=$(eligible_nfts "$wallet") || die "Lookup failed. Try again."
+  if [[ -z "$found" ]]; then warn "No approved node NFT in that wallet."; return 0; fi
+  mine=$(curl -s -m 8 "http://localhost:$port/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
+  echo
+  echo "  Approved node NFTs in this wallet (each one backs one node):"
+  while read -r mint; do
+    n=$((n + 1)); mints+=("$mint")
+    seat=$(seat_of_mint "$port" "$mint")
+    case "$seat" in
+      free) seat="free" ;;
+      "") seat="seat not checked" ;;
+      *) if [[ "$seat" == "$mine" ]]; then seat="already backs THIS node"
+         else seat="IN USE by node ${seat:0:12}...: staking it here removes that node"; fi ;;
+    esac
+    echo "    $n) $mint   ($seat)"
+  done <<< "$found"
+  read -r -p "  Which one for this node? (number, Enter to stop): " pick </dev/tty || return 0
+  [[ "$pick" =~ ^[0-9]+$ ]] && (( pick >= 1 && pick <= n )) || return 0
+  mint="${mints[$((pick - 1))]}"
+  ok "Chosen: $mint"
+  echo
+  echo "  Signing and staking need the Demos team's OmniPoint gateway address."
+  read -r -p "  Gateway address (Enter if you don't have it): " gateway </dev/tty || return 0
+  if [[ -z "$gateway" ]]; then
+    warn "Don't sign yet: a signature costs a fee, expires after a day, and can't be staked without the gateway."
+    return 0
+  fi
+  [[ "$gateway" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || die "That isn't a web address."
+  printf '\n  Next, by hand (these steps have not been run for real yet):\n'
+  echo "    1. On your own computer:  ssh -N -L $port:127.0.0.1:$port $(id -un)@<this server's IP>"
+  echo "    2. Open http://localhost:$port/staking , connect the wallet, choose $mint"
+  echo "       and press Sign proof. If the page is refused, stop and ask the team how to open it."
+  echo "    3. Here:  cd ~/node && bun install --frozen-lockfile"
+  echo "              bun run validator:stake --nft-proof <signature> --rpc $gateway"
+  echo "  Staking makes this a live validator. To leave: validator:unstake, then validator:exit."
+}
+if [[ "${1:-}" == stake ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+  pick_nft
+  exit 0
+fi
 if [[ "${1:-}" == status ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
@@ -1422,7 +1513,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
