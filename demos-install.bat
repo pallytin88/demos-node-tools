@@ -57,9 +57,10 @@ if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    9^) Move to Beta
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     9^) Move to Beta Mainnet   Coming Soon!
 echo    10^) Node dashboard ^(live web page of your fleet, on this computer^)
 echo    11^) Back up your node key and SSH key
+echo    12^) Restore from a backup ^(node identity, or SSH key^)
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-11 or q: "
+set /p "CHOICE=  Choose 1-12 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -71,8 +72,9 @@ if "%CHOICE%"=="8" goto :stake
 if "%CHOICE%"=="9" goto :mainnet
 if "%CHOICE%"=="10" goto :dashboard
 if "%CHOICE%"=="11" goto :backupkeys
+if "%CHOICE%"=="12" goto :restore
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 11, or q.
+echo   Type a number from 1 to 12, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -531,6 +533,127 @@ goto :menu
 :backupnocopy
 echo   Couldn't copy the backup to this computer. Run this option again.
 goto :menu
+
+rem ================================================================ 12. restore from a backup
+:restore
+echo     a^) Node identity ^(onto a server^)
+echo     s^) SSH key ^(onto this computer^)
+echo     b^) Back
+set "RW="
+set /p "RW=  Restore what? "
+if /i "%RW%"=="a" goto :restoreid
+if /i "%RW%"=="s" goto :restoressh
+goto :menu
+
+:restoreid
+if not defined LOCAL goto :restoreid2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:restoreid2
+call :pickbackup || goto :menu
+if not exist "%BDIR%\node-keys.tar.gz.enc" goto :restorenokeys
+echo   Now the server to put the node key on:
+call :askserver || goto :menu
+call :ensurekey
+call :asklogin || goto :menu
+echo.
+echo ==^> Getting the helper on the VPS
+set "FETCHFILE=demos-addons"
+call :remotefetch || goto :addonfail
+scp -P %PORT% -o StrictHostKeyChecking=accept-new -q "%BDIR%\node-keys.tar.gz.enc" %LOGIN%@%IP%:demos-restore.enc || goto :restorenocopy
+ssh -t %OPTS% %LOGIN%@%IP% "sudo bash ~/demos-addons restore" || echo   ! The restore stopped early ^(see the message above^).
+ssh %OPTS% %LOGIN%@%IP% "rm -f ~/demos-restore.enc"
+goto :menu
+:restorenokeys
+echo   That folder has no node-keys.tar.gz.enc.
+goto :menu
+:restorenocopy
+echo   Couldn't copy the backup to the server.
+goto :menu
+
+:restoressh
+call :pickbackup || goto :menu
+if not exist "%BDIR%\ssh\id_ed25519" goto :restorenossh
+if not exist "%BDIR%\ssh\id_ed25519.pub" goto :restorenossh
+if not exist "%USERPROFILE%\.ssh" mkdir "%USERPROFILE%\.ssh"
+if not exist "%KEY%.pub" if not exist "%KEY%" goto :restorecopy
+set "HAVE="
+set "WANT="
+if exist "%KEY%.pub" for /f "usebackq tokens=2" %%k in ("%KEY%.pub") do set "HAVE=%%k"
+for /f "usebackq tokens=2" %%k in ("%BDIR%\ssh\id_ed25519.pub") do set "WANT=%%k"
+if "%HAVE%"=="%WANT%" goto :restoresame
+echo   ! This computer already has a different SSH key. Servers that only know it would stop accepting you.
+set "ANS=n"
+set /p "ANS=  Replace it with the one from the backup? The current one is kept under another name. [y/N]: "
+if /i not "%ANS:~0,1%"=="y" goto :restorekept
+for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STAMP=%%t"
+if exist "%KEY%" move "%KEY%" "%KEY%.before-restore-%STAMP%" >nul
+if exist "%KEY%.pub" move "%KEY%.pub" "%KEY%.before-restore-%STAMP%.pub" >nul
+echo   Current key kept as %KEY%.before-restore-%STAMP%
+:restorecopy
+copy /y "%BDIR%\ssh\id_ed25519" "%KEY%" >nul || goto :restorefail
+copy /y "%BDIR%\ssh\id_ed25519.pub" "%KEY%.pub" >nul || goto :restorefail
+echo   SSH key restored to %KEY%
+ssh-keygen -y -P "" -f "%KEY%" >nul 2>nul && goto :restorefleet
+echo   It has a passphrase. The launcher logs in without asking for one, so it needs the key without it.
+set "ANS=y"
+set /p "ANS=  Remove the passphrase from the restored key? [Y/n]: "
+if /i "%ANS:~0,1%"=="n" goto :restorefleet
+ssh-keygen -p -N "" -f "%KEY%"
+goto :restorefleet
+:restoresame
+echo   This computer already has that SSH key.
+goto :restorefleet
+:restorekept
+echo   Your SSH key was left as it is.
+:restorefleet
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%BDIR%\fleet.conf" goto :menu
+if not exist "%FCONF%" goto :restorefleetnew
+fc /b "%FCONF%" "%BDIR%\fleet.conf" >nul 2>nul && goto :menu
+set "ANS=n"
+set /p "ANS=  Replace your fleet list with the one from the backup? [y/N]: "
+if /i not "%ANS:~0,1%"=="y" goto :menu
+copy /y "%FCONF%" "%FCONF%.before-restore" >nul
+goto :restorefleetcopy
+:restorefleetnew
+set "ANS=y"
+set /p "ANS=  Restore your fleet list too? [Y/n]: "
+if /i "%ANS:~0,1%"=="n" goto :menu
+if not exist "%USERPROFILE%\demos-fleet" mkdir "%USERPROFILE%\demos-fleet"
+:restorefleetcopy
+copy /y "%BDIR%\fleet.conf" "%FCONF%" >nul && echo   Fleet list restored
+goto :menu
+:restorenossh
+echo   That backup has no SSH key.
+goto :menu
+:restorefail
+echo   ! Couldn't copy the SSH key.
+goto :menu
+
+:pickbackup
+rem Sets BDIR to a folder made by option 11
+set "BROOT=%USERPROFILE%\demos-backups"
+set "NEWEST="
+if not exist "%BROOT%" goto :pickask
+echo   Your backups in %BROOT% ^(newest first^):
+for /f "delims=" %%d in ('dir /b /ad /o-d "%BROOT%" 2^>nul') do (
+  echo     %%d
+  if not defined NEWEST set "NEWEST=%%d"
+)
+:pickask
+set "BNAME=%NEWEST%"
+if defined NEWEST echo   Press Enter for the newest: %NEWEST%
+set /p "BNAME=  Which one? Type its name, or the full path of a backup folder: "
+if not defined BNAME goto :picknone
+set "BNAME=%BNAME:"=%"
+if exist "%BROOT%\%BNAME%\" set "BDIR=%BROOT%\%BNAME%" & exit /b 0
+if exist "%BNAME%\" set "BDIR=%BNAME%" & exit /b 0
+echo   No folder called that.
+exit /b 1
+:picknone
+echo   There's no backup to restore from. Make one with option 11.
+exit /b 1
 
 rem ========================================================================= subroutines
 :fleetparse

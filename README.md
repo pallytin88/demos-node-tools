@@ -21,6 +21,7 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 9. Move to Beta Mainnet | For nodes installed on testnet or the stabilisation branch (new installs go to beta mainnet by themselves). It gets the Demos team's latest signed values, stops the old node, keeps its folder aside untouched and installs `mainbeta` fresh with the same node key. No old database, `.env` or peer list is reused |
 | 10. Node dashboard | A live web page on your own computer showing every node in your fleet: online or down, block height, peers, readiness and NFT staking. Needs Python 3.8+. Read-only, and only your computer can open it |
 | 11. Back up your node key and SSH key | Saves to `demos-backups` in your home folder: the node key (encrypted on the server with your passphrase), your SSH key, your fleet list and restore instructions |
+| 12. Restore from a backup | **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 

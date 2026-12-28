@@ -654,6 +654,93 @@ backup_keys() {
   say "Backup saved in $dir"
 }
 
+# ------------------------------------------------------------------- 12. restore from a backup
+pick_backup() {  # sets BDIR to a folder made by option 11
+  local root="$HOME/demos-backups" newest="" d
+  if [[ -d "$root" ]]; then
+    newest="$(ls -1t "$root" 2>/dev/null | head -n1 || true)"
+    echo "  Your backups in $root (newest first):"
+    ls -1t "$root" | sed 's/^/    /'
+  fi
+  read -rp "  Which one? Type its name, or the full path of a backup folder${newest:+ [$newest]}: " d
+  d="${d:-$newest}"
+  [[ -n "$d" ]] || { warn "There's no backup to restore from. Make one with option 11."; return 1; }
+  [[ -d "$d" ]] || d="$root/$d"
+  [[ -d "$d" ]] || { warn "No folder called that."; return 1; }
+  BDIR="$d"
+}
+
+restore_identity() {
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  pick_backup || return 0
+  [[ -f "$BDIR/node-keys.tar.gz.enc" ]] || { warn "That folder has no node-keys.tar.gz.enc."; return 0; }
+  echo "  Now the server to put the node key on:"
+  ask_server
+  ensure_key
+  ask_login
+  say "Getting the helper on the VPS"
+  remote_fetch demos-addons || die "The download on the VPS failed (see the message above)."
+  scp -P "$PORT" -o StrictHostKeyChecking=accept-new -q "$BDIR/node-keys.tar.gz.enc" "$LOGIN@$IP:demos-restore.enc" \
+    || { warn "Couldn't copy the backup to the server."; return 0; }
+  ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo bash ~/demos-addons restore" || warn "The restore stopped early (see the message above)."
+  ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "rm -f ~/demos-restore.enc" || true
+}
+
+restore_ssh_key() {  # on this computer only
+  pick_backup || return 0
+  local src="$BDIR/ssh/$(basename "$KEY")" old
+  [[ -f "$src" && -f "$src.pub" ]] || { warn "That backup has no SSH key."; return 0; }
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  if [[ -f "$KEY.pub" ]] && [[ "$(awk '{print $2}' "$KEY.pub")" == "$(awk '{print $2}' "$src.pub")" ]]; then
+    ok "This computer already has that SSH key."
+  else
+    if [[ -f "$KEY" || -f "$KEY.pub" ]]; then
+      warn "This computer already has a different SSH key. Servers that only know it would stop accepting you."
+      yes_no "Replace it with the one from the backup? The current one is kept under another name. [y/N]:" n \
+        || { ok "Your SSH key was left as it is."; restore_fleet; return 0; }
+      old="$KEY.before-restore-$(date +%Y%m%d-%H%M%S)"
+      [[ ! -f "$KEY" ]] || mv "$KEY" "$old"
+      [[ ! -f "$KEY.pub" ]] || mv "$KEY.pub" "$old.pub"
+      ok "Current key kept as $old"
+    fi
+    (umask 077; cp "$src" "$KEY") && cp "$src.pub" "$KEY.pub" && chmod 600 "$KEY" || { warn "Couldn't copy the SSH key."; return 0; }
+    ok "SSH key restored to $KEY"
+    if ! ssh-keygen -y -P "" -f "$KEY" >/dev/null 2>&1; then
+      echo "  It has a passphrase. The launcher logs in without asking for one, so it needs the key without it."
+      if yes_no "Remove the passphrase from the restored key? [Y/n]:" y; then
+        ssh-keygen -p -N "" -f "$KEY" || warn "The passphrase is still set."
+      fi
+    fi
+  fi
+  restore_fleet
+}
+
+restore_fleet() {
+  local conf="$HOME/demos-fleet/fleet.conf"
+  [[ -f "$BDIR/fleet.conf" ]] || return 0
+  if [[ -f "$conf" ]]; then
+    cmp -s "$conf" "$BDIR/fleet.conf" && return 0
+    yes_no "Replace your fleet list with the one from the backup? [y/N]:" n || return 0
+    cp "$conf" "$conf.before-restore"
+  else
+    yes_no "Restore your fleet list too? [Y/n]:" y || return 0
+  fi
+  mkdir -p "$HOME/demos-fleet"
+  cp "$BDIR/fleet.conf" "$conf" && chmod 600 "$conf" && ok "Fleet list restored"
+}
+
+restore_menu() {
+  echo "    a) Node identity (onto a server)"
+  echo "    s) SSH key (onto this computer)"
+  echo "    b) Back"
+  local w; read -rp "  Restore what? " w
+  case "$w" in
+    a|A) restore_identity ;;
+    s|S) restore_ssh_key ;;
+    *) return 0 ;;
+  esac
+}
+
 # ---------------------------------------------------------------------------------------- menu
 echo
 echo "  Demos node installer"
@@ -682,8 +769,9 @@ while :; do
   fi
   echo "   10) Node dashboard (live web page of your fleet, on this computer)"
   echo "   11) Back up your node key and SSH key"
+  echo "   12) Restore from a backup (node identity, or SSH key)"
   echo "    q) Quit"
-  read -rp "  Choose 1-11 or q: " CHOICE
+  read -rp "  Choose 1-12 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -701,7 +789,8 @@ while :; do
        fi ;;
     10) dashboard ;;
     11) backup_keys ;;
+    12) restore_menu ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 11, or q." ;;
+    *) warn "Type a number from 1 to 12, or q." ;;
   esac
 done
