@@ -138,17 +138,36 @@ local_fetch() {  # local_fetch FILE DEST: download FILE to this computer, checke
   cp "$t/$1" "$2"; rm -rf "$t"
 }
 
+DASH_PID=""   # the dashboard runs beside the menu, until you stop it or quit
+dash_running() { [[ -n "$DASH_PID" ]] && kill -0 "$DASH_PID" 2>/dev/null; }
+dash_stop() { if dash_running; then kill "$DASH_PID" 2>/dev/null || true; fi; DASH_PID=""; }
 dashboard() {  # a live web page of the fleet, served on this computer only
   [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
-  local dir="$HOME/demos-fleet"
+  local dir="$HOME/demos-fleet" log url="" i
+  if dash_running; then
+    if yes_no "The dashboard is running. Stop it? [y/N]:" n; then dash_stop; ok "Dashboard stopped"; return 0; fi
+  fi
   if [[ ! -f "$dir/fleet.conf" ]] || [[ -z "$(fleet_nodes "$dir/fleet.conf")" ]]; then
     warn "There are no nodes in your fleet yet: add them first (option 6)."; return 0
   fi
   if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
     warn "The dashboard needs Python 3.8 or newer: get it from https://www.python.org/downloads/"; return 0
   fi
-  (local_fetch demos-fleet.py "$dir/demos-fleet.py") || return 0
-  python3 "$dir/demos-fleet.py" web || warn "The dashboard stopped early (see the message above)."
+  log="$dir/dashboard.log"
+  if ! dash_running; then
+    (local_fetch demos-fleet.py "$dir/demos-fleet.py") || return 0
+    python3 -u "$dir/demos-fleet.py" web </dev/null >"$log" 2>&1 &
+    DASH_PID=$!
+    trap dash_stop EXIT
+  fi
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do   # until it says where it is
+    url=$(sed -n 's/.*Node dashboard: \(http[^ ]*\).*/\1/p' "$log" 2>/dev/null | head -n1)
+    [[ -n "$url" ]] && break
+    sleep 0.5
+  done
+  if [[ -z "$url" ]]; then warn "The dashboard didn't start:"; tail -n 5 "$log" 2>/dev/null; dash_stop; return 0; fi
+  ok "Dashboard: $url (only this computer can open it)"
+  if dash_running; then echo "  The menu stays usable. It runs until you quit the launcher, or choose 10 again to stop it."; fi
 }
 
 # ---------------------------------------------------------------------------- 1. set up a node

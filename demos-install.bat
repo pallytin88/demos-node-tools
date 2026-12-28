@@ -289,7 +289,12 @@ echo     In its installer, tick "Add python.exe to PATH", then open the launcher
 goto :menu
 :dash4
 call :fetchlocal demos-fleet.py "%FDIR%\demos-fleet.py" || goto :dashfail
-%PY% "%FDIR%\demos-fleet.py" web
+rem in its own small window, so this menu stays usable
+start "Demos node dashboard - close this window to stop it" /min %PY% "%FDIR%\demos-fleet.py" web
+echo.
+echo   The dashboard is opening in your browser: http://127.0.0.1:8080/
+echo   It runs in a separate minimized window, so you can keep using this menu.
+echo   To stop it, close the "Demos node dashboard" window.
 goto :menu
 :dashfail
 echo   ! Couldn't download the dashboard from GitHub.

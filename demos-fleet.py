@@ -752,7 +752,23 @@ def web_server(args, port):
     return server
 
 
+def dashboard_at(port):
+    """True if a dashboard is already being served on this computer at that port."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/", timeout=2) as resp:
+            return b"<title>My Demos nodes</title>" in resp.read(2000)
+    except Exception:   # nothing there, or some other program's server
+        return False
+
+
 def cmd_web(args):
+    if args.port and dashboard_at(args.port):
+        url = f"http://127.0.0.1:{args.port}/"
+        print(f"\n  Node dashboard: {url}  (already running)")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
     server = web_server(args, args.port)
     url = f"http://127.0.0.1:{server.server_port}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
