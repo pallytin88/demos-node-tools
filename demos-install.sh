@@ -248,10 +248,10 @@ EOF
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
-NODE_UPD='sudo /usr/local/sbin/demos-update --quiet; grep -q update-node /usr/local/bin/demos-mainnet || { echo "This server does not have the update command yet: update its helper tools first."; exit 42; }; demos-mainnet update-node'
+NODE_UPD='sudo /usr/local/sbin/demos-update --quiet; grep -q team-update /usr/local/bin/demos-mainnet || { echo "This server does not have the update command yet: update its helper tools first."; exit 42; }; demos-mainnet update-node'
 
 update_one_software() {  # update_one_software user ip ssh-port: exit status of the server's update
-  ssh -t -p "$3" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$1@$2" "$NODE_UPD"
+  ssh -t -p "$3" -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$1@$2" "$NODE_UPD"
 }
 
 update_node_software() {  # the Demos team's node code, one server at a time
@@ -264,7 +264,7 @@ update_node_software() {  # the Demos team's node code, one server at a time
   fi
   if [[ "${which:-o}" != [aA]* ]]; then
     ask_server; ensure_key; ask_node_user
-    update_one_software "$LOGIN" "$IP" "$PORT" || warn "The update did not finish (see above)."
+    update_one_software "$LOGIN" "$IP" "$PORT" || warn "The update did not finish (see above). If the connection dropped it may still be running: check with demos-mainnet status."
     return 0
   fi
   while read -r name ip user port _np <&3; do
@@ -272,6 +272,7 @@ update_node_software() {  # the Demos team's node code, one server at a time
     say "$name ($ip)"
     if ! update_one_software "$user" "$ip" "$port"; then
       warn "Stopped at $name, so the remaining nodes were not touched."
+      echo "  If the connection dropped, the update may still be running there: check with demos-mainnet status."
       return 0
     fi
   done 3<<< "$nodes"

@@ -216,7 +216,7 @@ if defined NOTCHK echo   Not checked:%NOTCHK%
 goto :menu
 
 :nodesw
-set "NODEUPD=sudo /usr/local/sbin/demos-update --quiet; grep -q update-node /usr/local/bin/demos-mainnet || { echo This server does not have the update command yet: update its helper tools first.; exit 42; }; demos-mainnet update-node"
+set "NODEUPD=sudo /usr/local/sbin/demos-update --quiet; grep -q team-update /usr/local/bin/demos-mainnet || { echo This server does not have the update command yet: update its helper tools first.; exit 42; }; demos-mainnet update-node"
 echo   Node Update from DEMOS Team: their newest code. Do it when the team says to. Each server asks for its password.
 if not exist "%FCONF%" goto :nodeswone
 echo     a^) Every node in your fleet, one at a time
@@ -237,17 +237,18 @@ goto :menu
 call :askserver || goto :menu
 call :ensurekey
 call :asknodeuser || goto :menu
-ssh -t %OPTS% %LOGIN%@%IP% "%NODEUPD%"
-if errorlevel 1 echo   ! The update did not finish ^(see above^).
+ssh -t -o ServerAliveInterval=30 %OPTS% %LOGIN%@%IP% "%NODEUPD%"
+if errorlevel 1 echo   ! The update did not finish ^(see above^). If the connection dropped it may still be running: check with demos-mainnet status.
 goto :menu
 
 :nodeupd
 if defined STOPPED exit /b 0
 echo.
 echo ==^> %1 ^(%2^)
-ssh -t -p %4 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 %3@%2 "%NODEUPD%"
+ssh -t -p %4 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 %3@%2 "%NODEUPD%"
 if not errorlevel 1 exit /b 0
 echo   ! Stopped at %1, so the remaining nodes were not touched.
+echo     If the connection dropped, the update may still be running there: check with demos-mainnet status.
 set "STOPPED=1"
 exit /b 0
 
