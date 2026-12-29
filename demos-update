@@ -5,7 +5,7 @@
 #   sudo demos-update --check         show what would change, change nothing; also reports new
 #                                     node code. Exit status 10 = tool updates are waiting
 #   sudo demos-update --status        where updates come from and when it last ran
-#   sudo demos-update --auto on|off   daily automatic updates (on by default after setup)
+#   sudo demos-update --auto on|off   automatic updates every 6 hours (on by default after setup)
 #   sudo demos-update --rollback      put back the versions from before the last update
 #
 # First install on a server that was set up before demos-update existed:
@@ -103,11 +103,11 @@ ExecStart=/usr/local/sbin/demos-update --quiet
 EOF
   cat > /etc/systemd/system/demos-update.timer <<'EOF'
 [Unit]
-Description=Update check for the Demos helper tools (daily and after every restart)
+Description=Update check for the Demos helper tools (every 6 hours and after every restart)
 
 [Timer]
 OnBootSec=5min
-OnCalendar=daily
+OnCalendar=*-*-* 00/6:00:00
 RandomizedDelaySec=30min
 Persistent=true
 
@@ -120,7 +120,7 @@ EOF
 set_auto() {
   case "$1" in
     on)  timer_units; systemctl enable --now demos-update.timer >/dev/null 2>&1
-         ok "Automatic updates on: checked once a day and after every restart" ;;
+         ok "Automatic updates on: checked every 6 hours and after every restart" ;;
     off) systemctl disable --now demos-update.timer >/dev/null 2>&1 || true
          ok "Automatic updates off. Run 'sudo demos-update' to update by hand." ;;
     *)   die "Use --auto on or --auto off" ;;
@@ -532,9 +532,9 @@ esac
 
 ensure_sudoers
 [[ "$MODE" == check ]] || ensure_autostart || true   # never let it stop an update
-if systemctl is-enabled --quiet demos-update.timer 2>/dev/null && ! grep -qs '^RandomizedDelaySec=30min' /etc/systemd/system/demos-update.timer; then
+if systemctl is-enabled --quiet demos-update.timer 2>/dev/null && ! grep -qsF 'OnCalendar=*-*-* 00/6:00:00' /etc/systemd/system/demos-update.timer; then
   timer_units; systemctl restart demos-update.timer 2>/dev/null || true
-  log "timer updated: now also checks after every restart"
+  log "timer updated: now checks every 6 hours and after every restart"
 fi
 
 exec 9>/run/demos-update.lock
@@ -623,4 +623,9 @@ notify "🔄 Demos tools updated on $(hostname): ${NEW[*]}"
 ok "${#CHANGED[@]} file(s) updated. The node itself was not touched."
 
 [[ "$MODE" == install && -z "${NO_AUTO:-}" ]] && set_auto on
+# What a new updater sets up (timers, start on boot) only happens when it runs: run it once now
+if [[ " ${NEW[*]} " == *" demos-update "* && -z "${DEMOS_UPDATE_AGAIN:-}" ]]; then
+  flock -u 9
+  DEMOS_UPDATE_AGAIN=1 /usr/local/sbin/demos-update --quiet || warn "The new updater will finish its setup at the next check."
+fi
 exit 0

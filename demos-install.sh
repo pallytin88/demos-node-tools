@@ -276,7 +276,7 @@ check_fleet() {
       10)  waiting="$waiting$name $ip $user $port"$'\n' ;;
       20)  warn "No demos-update on this node yet: check it with 'One node' to install it."; none="$none $name" ;;
       255) warn "Couldn't log in as $user (offline, wrong user or port, or your IP is blocked)."; unreach="$unreach $name" ;;
-      *)   warn "Couldn't check without a password yet (it stops asking after the node's next daily check)."; needpw="$needpw $name" ;;
+      *)   warn "Couldn't check without a password yet (it stops asking after the node's next automatic check)."; needpw="$needpw $name" ;;
     esac
   done <<< "$nodes"
   echo
@@ -318,7 +318,7 @@ check_one_node() {
           ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "sudo demos-update" || die "The update failed (see above)."
         fi ;;
     20) warn "This server doesn't have demos-update yet (it was set up before tool updates existed)."
-        if yes_no "Install it now? It brings the latest tools and keeps them up to date daily. [Y/n]:" y; then
+        if yes_no "Install it now? It brings the latest tools and keeps them up to date automatically. [Y/n]:" y; then
           ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" "curl -fsSL $RAW/demos-update | sudo bash -s -- --install" || die "Installing demos-update failed (see above)."
         fi ;;
     *)  die "The check didn't finish (see the message above)." ;;
@@ -489,7 +489,7 @@ fleet_auto_update() {
     case "$out" in
       UPDATED)   ok "$name ($ip): up to date"
                  { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
-      NEEDPW)    warn "$name ($ip): asks for a password. It stops asking after its next daily check;"
+      NEEDPW)    warn "$name ($ip): asks for a password. It stops asking after its next automatic check;"
                  echo "      or update it now with 'Check for updates'."; failed=1 ;;
       NOUPDATER) warn "$name ($ip): has no demos-update yet. Choose 'Check for updates', then 'One node', for it once."; failed=1 ;;
       UNREACHABLE) warn "$name ($ip): couldn't log in as $user (offline, wrong user or port, or your IP is blocked)."; failed=1 ;;

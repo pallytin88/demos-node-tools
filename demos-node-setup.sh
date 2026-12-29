@@ -12,7 +12,7 @@
 #      NODE_USER, SSH_PORT, PUBLIC_IP, NODE_NAME (sets the hostname),
 #      NODE_BRANCH or NODE_COMMIT (pin the node version), OPEN_OMNI=yes|no (peer ports 53551+9095),
 #      TG_TOKEN, TG_CHAT, REFERENCE_URLS (other nodes, comma-separated),
-#      COPY_ROOT_KEY=yes|no, HARDEN_SSH=yes|no, AUTO_UPDATE=yes|no (daily tool updates), ASSUME_YES=yes
+#      COPY_ROOT_KEY=yes|no, HARDEN_SSH=yes|no, AUTO_UPDATE=yes|no (tool updates every 6 hours), ASSUME_YES=yes
 #      EXISTING_NODE=keep|overwrite (a node already in ~/node; default keep),
 #      OVERWRITE_KEEP_IDENTITY=yes|no (with overwrite: carry over identity, .env, peer list; default yes)
 #
@@ -25,7 +25,7 @@
 #    - creates ~/start-node.sh, demos-switch (change branch) and demos-mainnet (join beta mainnet),
 #      log rotation, encrypted swap, time sync
 #    - installs a Telegram health monitor (optional alerts)
-#    - installs demos-update: keeps these helper tools up to date from GitHub (daily, signed)
+#    - installs demos-update: keeps these helper tools up to date from GitHub (every 6 hours, signed)
 #    - binds internal services (database, metrics, dashboards) to 127.0.0.1
 #    - configures UFW, an early nftables filter (demos-guard), fail2ban,
 #      automatic security updates and audit logging (auditd)
@@ -431,7 +431,7 @@ elif [[ -z "$AUTO_UPDATE" ]]; then
   else
     echo "  demos-update keeps demos-switch, demos-mainnet, the monitor and the mainnet settings up to date"
     echo "  from signed releases (it never restarts or changes the node)."
-    reply="$(ask "Install tool updates automatically once a day? (yes/no)" "yes")"
+    reply="$(ask "Install tool updates automatically every 6 hours? (yes/no)" "yes")"
     if [[ "${reply,,}" == n* ]]; then AUTO_UPDATE=no; else AUTO_UPDATE=yes; fi
   fi
 else
@@ -502,7 +502,7 @@ cat <<EOF
   Peer ports     : $SHOW_PORT$([[ $OPEN_OMNI == yes ]] && echo ", $SHOW_OMNI (OmniProtocol), $SHOW_GOSSIP (gossip)")
   Telegram alerts: $([[ -n "$TG_TOKEN" ]] && echo "yes" || echo "not now (add later in ~/.demos-monitor.env)")
   Cross-checks   : ${REFERENCE_URLS:-none}
-  Tool updates   : $(if [[ $TOOLS_SET == no ]]; then echo "by hand (no GitHub repository set)"; elif [[ $AUTO_UPDATE == yes ]]; then echo "automatic, daily"; else echo "by hand: sudo demos-update"; fi)
+  Tool updates   : $(if [[ $TOOLS_SET == no ]]; then echo "by hand (no GitHub repository set)"; elif [[ $AUTO_UPDATE == yes ]]; then echo "automatic, every 6 hours"; else echo "by hand: sudo demos-update"; fi)
   Log file       : $LOG_FILE
 EOF
 preset_yes "$ASSUME_YES" "Start the setup?" || exit 0

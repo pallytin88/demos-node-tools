@@ -12,7 +12,7 @@
 #   3. checks every script (syntax, line endings, embedded copies match)
 #   4. writes SHA256SUMS (with a new serial number) and signs it with your SSH key
 #   5. commits and pushes
-# Servers with automatic updates on install the new tools within a day (or at once with
+# Servers with automatic updates on install the new tools within 6 hours (or at once with
 # 'sudo demos-update'). New installs always get the latest version.
 #
 # Signing key: ~/.ssh/id_ed25519 by default; use another with  PUBLISH_KEY=~/.ssh/demos_release bash publish.sh
@@ -183,7 +183,7 @@ ok "Pushed to github.com/$REPO"
 cat <<EOF
 
   Published. New installs use it right away; servers with automatic updates pick it up
-  within a day, or at once with:  sudo demos-update
+  within 6 hours, or at once with:  sudo demos-update
 
   Install command for your users:
     Windows (Command Prompt):

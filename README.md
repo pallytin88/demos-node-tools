@@ -58,7 +58,7 @@ The setup runs in a tmux session on the VPS, so a dropped connection doesn't sto
 
 ## Updates
 
-Every node checks this repository once a day and about 5 minutes after every restart, and installs new versions of its helper tools. These are `demos-switch`, `demos-mainnet`, `demos-monitor`, `demos-guard`, `demos-addons`, `demos-update` and the beta mainnet settings. If Telegram alerts are set up, the node sends a message when it updates. Updates never stop, restart or change the node itself; the node's own code is updated by `./run`.
+Every node checks this repository every 6 hours and about 5 minutes after every restart, and installs new versions of its helper tools. These are `demos-switch`, `demos-mainnet`, `demos-monitor`, `demos-guard`, `demos-addons`, `demos-update` and the beta mainnet settings. If Telegram alerts are set up, the node sends a message when it updates. Updates never stop, restart or change the node itself; the node's own code is updated by `./run`.
 
 On the VPS:
 
@@ -114,7 +114,7 @@ The setup also installs software from others. It accepts Docker's and NodeSource
 
    Use `--dry-run` to check and sign without committing.
 
-New installs use the new version at once, and existing nodes pick it up within a day. The signing key is `~/.ssh/id_ed25519` by default (use another with `PUBLISH_KEY=path`). Keep it private and backed up: if you lose it, servers will refuse new versions until each one is given the new key in `/etc/demos-update.conf`.
+New installs use the new version at once, and existing nodes pick it up within 6 hours. The signing key is `~/.ssh/id_ed25519` by default (use another with `PUBLISH_KEY=path`). Keep it private and backed up: if you lose it, servers will refuse new versions until each one is given the new key in `/etc/demos-update.conf`.
 
 ## Files
 
@@ -122,7 +122,7 @@ New installs use the new version at once, and existing nodes pick it up within a
 |---|---|---|
 | `demos-install.bat` / `demos-install.sh` | your computer | One-command install |
 | `demos-node-setup.sh` | VPS (root) | Full setup and hardening |
-| `demos-update` | VPS | Signed daily updates of the tools |
+| `demos-update` | VPS | Signed automatic updates of the tools |
 | `demos-addons` | VPS | Guided node settings, linking nodes, the move to beta mainnet, Telegram alerts and security upgrades (`sudo demos-addons configure`, `link`, `mainnet`, `telegram` or `harden`) |
 | `demos-switch` | VPS | Change the node's branch, or roll back |
 | `demos-mainnet` | VPS | Move a node to beta mainnet |

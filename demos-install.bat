@@ -236,7 +236,7 @@ goto :menu
 :upd20
 echo   ! This server doesn't have demos-update yet ^(it was set up before tool updates existed^).
 set "ANS=y"
-set /p "ANS=  Install it now? It brings the latest tools and keeps them up to date daily. [Y/n]: "
+set /p "ANS=  Install it now? It brings the latest tools and keeps them up to date automatically. [Y/n]: "
 if /i "%ANS:~0,1%"=="n" goto :menu
 ssh -t %OPTS% %LOGIN%@%IP% "curl -fsSL %RAW%/demos-update | sudo bash -s -- --install"
 goto :menu
@@ -711,7 +711,7 @@ if "%RC%"=="10" >>"%WAITFILE%" echo %~1 %~2 %~3 %~4
 if "%RC%"=="10" exit /b 0
 if "%RC%"=="20" echo   ! No demos-update on this node yet: check it with 'One node' to install it.
 if "%RC%"=="255" echo   ! Couldn't log in as %~3 ^(offline, wrong user or port, or your IP is blocked^).
-if not "%RC%"=="20" if not "%RC%"=="255" echo   ! Couldn't check without a password yet ^(it stops asking after the node's next daily check^).
+if not "%RC%"=="20" if not "%RC%"=="255" echo   ! Couldn't check without a password yet ^(it stops asking after the node's next automatic check^).
 set "NOTCHK=%NOTCHK% %~1"
 exit /b 0
 
