@@ -23,6 +23,7 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 11. Restore from a backup | **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
 | 12. Shut down or restart a node | Choose start or shut down, then the node. Each asks for a yes and the node user's password, one server at a time (on the server: `demos-mainnet startup` and `demos-mainnet shutdown`) |
 | 13. Command list | The most useful commands to type on your server (there: `demos-mainnet commands`) |
+| 14. Password Protect Installer | Optionally ask for a password each time the installer opens. It locks the menu only, so also lock your computer. Forgotten: delete `demos-fleet/installer.lock` in your home folder |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 

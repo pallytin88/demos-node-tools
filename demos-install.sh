@@ -340,6 +340,47 @@ CMDS
   read -rp "  Press Enter to go back to the menu: " _
 }
 
+# Optional password on this menu. The lock is a key file protected by the password: ssh-keygen
+# asks for it (hidden) and checks it, so nothing readable is stored. demos-install.bat uses the same file.
+LOCK="$HOME/demos-fleet/installer.lock"
+
+lock_opens() { ssh-keygen -y -f "$LOCK" >/dev/null; }
+
+unlock_installer() {  # asked before anything else is done
+  local i
+  [[ -f "$LOCK" ]] || return 0
+  echo "  This installer is password protected (at \"Enter passphrase\", type that password)."
+  for i in 1 2 3; do
+    if lock_opens; then return 0; fi
+  done
+  die "Wrong password."
+}
+
+new_password() {  # writes to a temporary file first, so a cancelled change keeps the old one
+  local tmp="$LOCK.new"
+  mkdir -p "$(dirname "$LOCK")"
+  rm -f "$tmp" "$tmp.pub"
+  echo "  Type the new password twice (at least 5 characters; nothing shows as you type)."
+  if ! ssh-keygen -q -t ed25519 -C installer-lock -f "$tmp"; then warn "Nothing was changed."; rm -f "$tmp" "$tmp.pub"; return 0; fi
+  rm -f "$tmp.pub"
+  if ssh-keygen -y -P "" -f "$tmp" >/dev/null 2>&1; then rm -f "$tmp"; warn "An empty password protects nothing. Nothing was changed."; return 0; fi
+  mv -f "$tmp" "$LOCK"
+  ok "Password set. You'll be asked for it each time the installer opens."
+  echo "  It locks this menu only: also lock your computer. Forgot it? Delete this file:  $LOCK"
+}
+
+password_menu() {
+  local act
+  if [[ ! -f "$LOCK" ]]; then new_password; return 0; fi
+  echo "    1) Change the password"
+  echo "    2) Remove the password"
+  read -rp "  Choose 1 or 2 (Enter to go back): " act
+  [[ "$act" == [12] ]] || return 0
+  echo "  First the current password:"
+  if ! lock_opens; then warn "Wrong password. Nothing was changed."; return 0; fi
+  if [[ "$act" == 1 ]]; then new_password; else rm -f "$LOCK"; ok "Password removed."; fi
+}
+
 check_updates() {
   [[ -z "$LOCAL" ]] || die "Update checks need the GitHub repository (this copy runs in --local mode)."
   local conf="$HOME/demos-fleet/fleet.conf" nodes=""
@@ -842,6 +883,7 @@ restore_menu() {
 echo
 echo "  Demos node installer"
 [[ -z "$LOCAL" ]] || echo "  (local mode: uses demos-node-setup.sh from this folder)"
+unlock_installer
 check_self
 fleet_auto_update
 ready_check
@@ -868,8 +910,9 @@ while :; do
   echo "   11) Restore from a backup (node identity, or SSH key)"
   echo "   12) Shut down or restart a node (asks for its password)"
   echo "   13) Command list (what to type on your server)"
+  echo "   14) Password Protect Installer"
   echo "    q) Quit"
-  read -rp "  Choose 1-13 or q: " CHOICE
+  read -rp "  Choose 1-14 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -889,7 +932,8 @@ while :; do
     11) restore_menu ;;
     12) node_power ;;
     13) command_list ;;
+    14) password_menu ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 13, or q." ;;
+    *) warn "Type a number from 1 to 14, or q." ;;
   esac
 done

@@ -35,6 +35,10 @@ echo   Demos node installer
 if defined LOCAL echo   ^(local mode: uses demos-node-setup.sh from this folder^)
 call :checkself
 set "MAINNET_OPEN=no"
+rem optional password on this menu (option 14), asked before anything else is done
+set "LOCK=%USERPROFILE%\demos-fleet\installer.lock"
+call :unlock
+if not "%UNLOCKED%"=="1" goto :end
 if defined LOCAL goto :menu
 call :fleetupdate
 curl -fsSL --max-time 10 -o "%TEMP%\demos-mainnet-status.txt" %RAW%/mainnet-status >nul 2>nul && findstr /b /c:"MAINNET_OPEN=yes" "%TEMP%\demos-mainnet-status.txt" >nul && set "MAINNET_OPEN=yes"
@@ -60,9 +64,10 @@ echo    10^) Back up your node key and SSH key
 echo    11^) Restore from a backup ^(node identity, or SSH key^)
 echo    12^) Shut down or restart a node ^(asks for its password^)
 echo    13^) Command list ^(what to type on your server^)
+echo    14^) Password Protect Installer
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-13 or q: "
+set /p "CHOICE=  Choose 1-14 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -76,8 +81,9 @@ if "%CHOICE%"=="10" goto :backupkeys
 if "%CHOICE%"=="11" goto :restore
 if "%CHOICE%"=="12" goto :nodepower
 if "%CHOICE%"=="13" goto :cmdlist
+if "%CHOICE%"=="14" goto :password
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 13, or q.
+echo   Type a number from 1 to 14, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -338,6 +344,64 @@ echo.
 set "BACK="
 set /p "BACK=  Press Enter to go back to the menu: "
 goto :menu
+
+:password
+if not exist "%LOCK%" goto :passnew
+echo     1^) Change the password
+echo     2^) Remove the password
+set "ACT="
+set /p "ACT=  Choose 1 or 2 (Enter to go back): "
+if not "%ACT%"=="1" if not "%ACT%"=="2" goto :menu
+echo   First the current password:
+ssh-keygen -y -f "%LOCK%" >nul
+if not "%ERRORLEVEL%"=="0" goto :passwrong
+if "%ACT%"=="1" goto :passnew
+del /q "%LOCK%"
+echo   Password removed.
+goto :menu
+:passwrong
+echo   ! Wrong password. Nothing was changed.
+goto :menu
+:passnew
+rem written to a temporary file first, so a cancelled change keeps the old one
+if not exist "%USERPROFILE%\demos-fleet\" mkdir "%USERPROFILE%\demos-fleet"
+if exist "%LOCK%.new" del /q "%LOCK%.new"
+echo   Type the new password twice ^(at least 5 characters; nothing shows as you type^).
+ssh-keygen -q -t ed25519 -C installer-lock -f "%LOCK%.new"
+if not "%ERRORLEVEL%"=="0" goto :passfail
+if exist "%LOCK%.new.pub" del /q "%LOCK%.new.pub"
+ssh-keygen -y -P "" -f "%LOCK%.new" >nul 2>nul
+if "%ERRORLEVEL%"=="0" goto :passempty
+move /y "%LOCK%.new" "%LOCK%" >nul
+echo   Password set. You'll be asked for it each time the installer opens.
+echo   It locks this menu only: also lock your computer. Forgot it? Delete this file:
+echo     "%LOCK%"
+goto :menu
+:passempty
+del /q "%LOCK%.new"
+echo   ! An empty password protects nothing. Nothing was changed.
+goto :menu
+:passfail
+if exist "%LOCK%.new" del /q "%LOCK%.new"
+echo   ! Nothing was changed.
+goto :menu
+
+:unlock
+set "UNLOCKED=1"
+if not exist "%LOCK%" exit /b 0
+set "UNLOCKED=0"
+set "TRIES=0"
+echo   This installer is password protected ^(at "Enter passphrase", type that password^).
+:unlocktry
+ssh-keygen -y -f "%LOCK%" >nul
+if "%ERRORLEVEL%"=="0" goto :unlocked
+set /a TRIES+=1
+if %TRIES% lss 3 goto :unlocktry
+echo   ! Wrong password.
+exit /b 0
+:unlocked
+set "UNLOCKED=1"
+exit /b 0
 
 :checkone
 call :askserver || goto :menu
