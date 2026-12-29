@@ -665,6 +665,19 @@ def read_node(n):
     return value
 
 
+def latest_signers():
+    """(number, signers) of the newest mainnet block, or None when it can't be read."""
+    body = {"method": "nodeCall", "params": [{"message": "getLastBlock", "data": {}, "muid": "w"}]}
+    try:
+        req = urllib.request.Request(GATEWAY, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "User-Agent": "demos-fleet"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            block = json.loads(resp.read().decode("utf-8"))["response"]
+        return int(block["number"]), set(block["validation_data"]["signatures"])
+    except Exception:
+        return None
+
+
 def web_snapshot(args, seats):
     try:
         nodes = load_fleet(args)     # read every time, so newly added nodes appear
@@ -677,12 +690,13 @@ def web_snapshot(args, seats):
         if info:           # without it, s is why the node couldn't be read
             heights = [h for h in [s["block"], *s["peer_blocks"]] if isinstance(h, int)]
             tops[port] = max([tops.get(port, 0), *heights])
+    newest = latest_signers() if any(port == 54550 for port, _i, _s in found) else None
     out = []
     for n, (port, info, s) in zip(nodes, found):
         mainnet = port == 54550
         row = {"name": n["name"], "ip": n["ip"], "network": "Beta mainnet" if mainnet else "Testnet",
                "state": "DOWN", "block": None, "behind": None, "peers": None, "ready": None,
-               "address": "", "build": "", "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
+               "address": "", "build": "", "consensus": "", "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
         address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
         if isinstance(address, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", address):
             row["address"] = address
@@ -707,6 +721,9 @@ def web_snapshot(args, seats):
                 text, nft = seat_of(address)
                 seen = seats[n["name"]] = {"address": address, "at": time.time(), "text": text, "nft": nft}
             row.update(seat=seen["text"], nft=seen["nft"], network="Beta mainnet")
+        if info and mainnet and newest and row["address"]:
+            picked = "Selected" if row["address"] in newest[1] else "Not this block"
+            row["consensus"] = f"{picked} ({newest[0]})"
         out.append(row)
     return {"nodes": out, "note": ""}
 
@@ -736,6 +753,7 @@ function card(n){
   const c=el("div","card "+n.state),h=el("div","head"),d=el("dl");
   h.append(el("span","",n.name),el("span","",WORD[n.state]));
   const rows=[["Block",n.block],["Blocks behind",n.behind],["Peers",n.peers],["Ready",n.ready===null?null:n.ready?"Yes":"No"],["Build",n.build]];
+  if(n.consensus)rows.push(["Consensus",n.consensus]);
   if(n.seat)rows.push(["NFT staking",n.seat]);
   if(n.nft)rows.push(["NFT",n.nft]);
   for(const [k,v] of rows)d.append(el("dt","",k),el("dd","",show(v)));
@@ -858,11 +876,22 @@ def web_server(args, port):
     else:
         sys.exit(f"Ports {port} to {port + 9} are all in use. Choose another with --port.")
 
+    def own_file():
+        try:
+            with open(os.path.abspath(__file__), "rb") as fh:
+                return fh.read()
+        except OSError:
+            return None
+    started = own_file()
+
     def collect():
         seats = {}
         while True:
             try:
                 snap = web_snapshot(args, seats)
+                if own_file() not in (started, None):
+                    snap["note"] = ("A newer dashboard has been downloaded. Stop this one (right-click its icon "
+                                    "by the clock), then choose 9 in the launcher again.\n" + snap.get("note", ""))
                 latest.update(snap, time=time.time())
             except Exception as err:   # keep the page alive and say what went wrong
                 latest.update(note=f"Couldn't check the nodes: {err}", time=time.time())

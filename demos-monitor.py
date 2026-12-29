@@ -404,6 +404,21 @@ LISTEN_SECONDS = 55    # cron starts a new listener every minute
 POLL_SECONDS = 5
 
 
+def consensus_line(cfg, address):
+    """Whether a mainnet node is one of the signers of the newest block, or "" if unknown.
+    A different group is picked for every block, so "no" is normal."""
+    if ":5455" not in cfg["NODE_URL"] or not address:
+        return ""
+    try:
+        block = node_call(GATEWAY, "getLastBlock")
+        number, signers = int(block["number"]), block["validation_data"]["signatures"]
+        if address in signers:
+            return f"Consensus: selected, signed block {number}"
+        return f"Consensus: not selected for block {number} (normal, {len(signers)} signed it)"
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
 def status_text(cfg):
     """The current status, without touching what the scheduled checks remember."""
     state = load_state(cfg["STATE_FILE"])
@@ -411,6 +426,10 @@ def status_text(cfg):
     line = seat_line(cfg, *seat_info(cfg, state))
     if line:
         summary.append(line)
+    if not any(s.startswith("Node: DOWN") for s in summary):
+        line = consensus_line(cfg, state.get("address"))
+        if line:
+            summary.append(line)
     head = f"{'🔴' if problems else '🟢'} Demos node {cfg['NODE_NAME']}: {'PROBLEM' if problems else 'OK'}"
     return "\n".join([head] + ["• " + p for p in problems] + summary)
 
