@@ -359,12 +359,30 @@ def notify(folder, text):
         pass
 
 
-def open_window(name, owner):
-    """A byobu window showing the node's log, so logging in and typing byobu shows it."""
+def window_script(name, folder):
+    """What the byobu window runs: the node's log, where Ctrl+C stops the node as it did before."""
     port = NAME.fullmatch(name).group(1)
-    show = ("echo 'Started again after a reboot. This is the log: Ctrl+C closes it, the node keeps running.'; "
-            f"echo 'To stop the node:  cd ~/node && ./run --docker --port {port} down'; "
-            f"docker logs -f --tail 100 {name}; exec bash")
+    return f"""echo 'Started again after a reboot. This is the node log.'
+echo 'Ctrl+C STOPS the node. To leave it running, press F6.'
+stop=
+trap 'stop=1' INT
+docker logs -f --tail 100 {name}
+if [ -n "$stop" ]; then
+  trap '' INT
+  echo; echo 'Stopping the node...'
+  if cd {shlex.quote(folder)} && ./run --docker --port {port} stop; then
+    echo 'Node stopped. Start it again with:  ~/start-mainnet.sh'
+  else
+    echo 'It may still be running. Check with:  demos-mainnet status'
+  fi
+fi
+trap - INT
+exec bash"""
+
+
+def open_window(name, owner, folder):
+    """A byobu window on the node, so logging in and typing byobu shows it."""
+    show = window_script(name, folder)
     try:
         # its own scope: otherwise systemd closes the window when this check finishes
         sh("systemd-run", "--scope", "--quiet", "--collect",
@@ -389,7 +407,7 @@ def start(name, folder):
     time.sleep(60)
     up = (containers() or {}).get(name, (False, ""))[0]
     if up:
-        open_window(name, owner)
+        open_window(name, owner, folder)
     return up
 
 
@@ -418,7 +436,7 @@ def after_reboot(name, rec, folder, boot):
     if reason:
         return notify(folder, f"the server restarted and the node was NOT started: {reason}.")
     if start(name, folder):
-        notify(folder, "the server restarted and the node has been started again. Type byobu to see its log.")
+        notify(folder, "the server restarted and the node has been started again. Type byobu to see it (Ctrl+C there stops the node, F6 leaves it).")
     else:
         notify(folder, "the server restarted and the node could NOT be started. Run:  ~/start-mainnet.sh -d")
 

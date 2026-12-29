@@ -904,7 +904,7 @@ and delete it once the new node has run well for a while.
          Not in that window?  cd ~/node && ./run --docker --port $NODE_PORT down
       3. Start it again:  ~/start-mainnet.sh
       4. Press F6 to leave it running, then check:  demos-mainnet status
-  After a server reboot, a node that was running is started again within a few minutes (type byobu to see its log)
+  After a server reboot, a node that was running is started again within a few minutes (type byobu to see it: Ctrl+C there stops it, F6 leaves it)
   (turn that off with: sudo demos-autostart off). If it isn't running, do steps 1, 3 and 4.
 
   Undo: stop it, run  demos-switch rollback , then start testnet with ~/start-node.sh
