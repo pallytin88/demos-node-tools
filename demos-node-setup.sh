@@ -1696,7 +1696,7 @@ update_node() {
   state=$(network_height)
   [[ -z "$state" ]] || other_nodes_ok "$state" "$port" || exit 1
 
-  info "Node update from the Demos team: ${running:0:7} -> ${target:0:7}"
+  info "Node Update (from DEMOS Team): ${running:0:7} -> ${target:0:7}"
   git log --no-merges --format='    %s' "$running..$target" | head -n 15
   echo
   read -r -p "  Has the Demos team told validators to update? Update this node now? [y/N]: " answer </dev/tty || answer=""
@@ -3167,7 +3167,7 @@ node_code_status() {
       echo "  Node code ($d, branch ${branch:-?}): $behind new commit(s) from the Demos team"
       echo "    $(runuser -u "$owner" -- git -C "$d" log -1 --format='newest: %s (%cs)' '@{u}' 2>/dev/null)"
       if [[ -n "$port" ]]; then
-        echo "    When the team says to update: launcher option 2, then 'Node update'."
+        echo "    When the team says to update: launcher option 2, then 'Node Update (from DEMOS Team)'."
       else
         echo "    To get them: stop the node (Ctrl+C in byobu) and start it again with ~/start-node.sh"
       fi
