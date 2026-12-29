@@ -1753,6 +1753,12 @@ START AND STOP (asks for your password)
   demos-mainnet startup          start a stopped node
   demos-mainnet shutdown         shut it down
 
+DID THE SERVER REBOOT?
+  last -x reboot shutdown | head -5
+                                 when it rebooted or shut down
+  sudo journalctl -u demos-autostart --since today | tail -15
+                                 whether the node was started again
+
 UPDATES
   demos-mainnet update-node      the Demos team's node update
   sudo demos-update              update these helper tools
