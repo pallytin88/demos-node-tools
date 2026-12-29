@@ -341,7 +341,7 @@ update_node() {
   state=$(network_height)
   [[ -z "$state" ]] || other_nodes_ok "$state" "$port" || exit 1
 
-  info "Node update from the Demos team: ${running:0:7} -> ${target:0:7}"
+  info "Node Update (from DEMOS Team): ${running:0:7} -> ${target:0:7}"
   git log --no-merges --format='    %s' "$running..$target" | head -n 15
   echo
   read -r -p "  Has the Demos team told validators to update? Update this node now? [y/N]: " answer </dev/tty || answer=""

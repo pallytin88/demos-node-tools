@@ -185,7 +185,7 @@ node_code_status() {
       echo "  Node code ($d, branch ${branch:-?}): $behind new commit(s) from the Demos team"
       echo "    $(runuser -u "$owner" -- git -C "$d" log -1 --format='newest: %s (%cs)' '@{u}' 2>/dev/null)"
       if [[ -n "$port" ]]; then
-        echo "    When the team says to update: launcher option 2, then 'Node update'."
+        echo "    When the team says to update: launcher option 2, then 'Node Update (from DEMOS Team)'."
       else
         echo "    To get them: stop the node (Ctrl+C in byobu) and start it again with ~/start-node.sh"
       fi

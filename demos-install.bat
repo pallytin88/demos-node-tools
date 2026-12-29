@@ -44,7 +44,7 @@ call :readycheck
 echo.
 echo   What would you like to do?
 echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
-echo     2^) Check for updates ^(tool updates, or a node update from the Demos team^)
+echo     2^) Check for updates ^(Tool updates, or Node Update ^(from DEMOS Team^)^)
 echo     3^) Reconnect to a setup that's running
 echo     4^) Set up Telegram Monitoring
 echo     5^) Add a VPS to my fleet
@@ -187,7 +187,7 @@ set "WHICH=a"
 if not exist "%FCONF%" set "WHICH=o"
 if exist "%FCONF%" echo     a^) Tool updates: all nodes in your fleet
 echo     o^) Tool updates: one node, by its IP
-echo     n^) Node update from the Demos team ^(one server at a time, asks for its password^)
+echo     n^) Node Update ^(from DEMOS Team^): one server at a time, asks for its password
 set /p "WHICH=  Check which? [%WHICH%]: "
 if /i "%WHICH:~0,1%"=="n" goto :nodesw
 if /i "%WHICH:~0,1%"=="o" goto :checkone
@@ -217,7 +217,7 @@ goto :menu
 
 :nodesw
 set "NODEUPD=sudo /usr/local/sbin/demos-update --quiet; grep -q update-node /usr/local/bin/demos-mainnet || { echo This server does not have the update command yet: update its helper tools first.; exit 42; }; demos-mainnet update-node"
-echo   Node update: the Demos team's newest code. Do it when the team says to. Each server asks for its password.
+echo   Node Update from DEMOS Team: their newest code. Do it when the team says to. Each server asks for its password.
 if not exist "%FCONF%" goto :nodeswone
 echo     a^) Every node in your fleet, one at a time
 echo     o^) One node, by its IP
