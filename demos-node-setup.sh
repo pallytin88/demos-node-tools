@@ -2135,8 +2135,8 @@ and delete it once the new node has run well for a while.
          Not in that window?  cd ~/node && ./run --docker --port $NODE_PORT down
       3. Start it again:  ~/start-mainnet.sh
       4. Press F6 to leave it running, then check:  demos-mainnet status
-  After a server reboot the node does NOT start by itself (the Demos team's Docker
-  settings leave it stopped): do steps 1, 3 and 4.
+  After a server reboot, a node that was running is started again within a few minutes
+  (turn that off with: sudo demos-autostart off). If it isn't running, do steps 1, 3 and 4.
 
   Undo: stop it, run  demos-switch rollback , then start testnet with ~/start-node.sh
 EOF
@@ -2780,7 +2780,9 @@ def main():
         text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in problems)
         text += "\n\n" + "\n".join(summary)
         if ":5455" in cfg["NODE_URL"] and any(s.startswith("Node: DOWN") for s in summary):
-            text += ("\n\nMainnet nodes don't restart by themselves. On the server run:  ~/start-mainnet.sh -d"
+            text += ("\n\nA stopped node doesn't restart by itself, and rebooting won't start it. "
+                     "If the server just rebooted, wait 5 minutes first. Otherwise run:  ~/start-mainnet.sh -d"
+                     "\n(Not if a message said this key is listed on another server.)"
                      "\nIf it holds a validator seat, do it soon: an offline validator can stall the network.")
         if send_telegram(cfg, text):
             state["last_alert"] = now
@@ -2869,8 +2871,9 @@ cat > /usr/local/sbin/demos-update <<'DUPDATE'
 #
 # It updates only the helper tools: demos-switch, demos-mainnet, demos-monitor, demos-guard,
 # demos-addons, demos-update itself, the setup script (/root/demos-node-setup.sh) and the beta mainnet
-# settings (/usr/local/share/demos/). It never stops, restarts or changes the node; the node's
-# own code is updated by ./run. Every file is checked against SHA256SUMS, and SHA256SUMS
+# settings (/usr/local/share/demos/). An update never stops, restarts or changes the node; the node's
+# own code is updated by ./run. It also sets up demos-autostart, which starts a beta mainnet node
+# again after a server reboot (off: sudo demos-autostart off). Every file is checked against SHA256SUMS, and SHA256SUMS
 # against the publisher's SSH signature, before anything is replaced.
 set -Eeuo pipefail
 
@@ -3062,6 +3065,286 @@ ensure_sudoers() {
   return 0
 }
 
+# Start on boot (beta mainnet). The team's Docker settings leave the node stopped after a reboot;
+# demos-autostart brings back a node that was running before it. Turn off: sudo demos-autostart off
+ensure_autostart() {
+  command -v docker >/dev/null && command -v python3 >/dev/null && compgen -G '/home/*/node' >/dev/null || return 0
+  local bin=/usr/local/sbin/demos-autostart units=/etc/systemd/system tmp
+  tmp="$(mktemp)"
+  cat > "$tmp" <<'DAUTO'
+#!/usr/bin/env python3
+"""demos-autostart: starts a beta mainnet node again after the server reboots.
+
+  sudo demos-autostart status     what it remembers
+  sudo demos-autostart off | on   never start anything, or go back to normal
+
+Runs every minute. It only starts a node that was running just before the reboot, once, and not if
+this server's address changed or the network shows the same node key running somewhere else.
+A node you stopped, or one that stopped by itself, stays stopped.
+"""
+import json, os, pwd, re, shlex, subprocess, sys, time, urllib.parse, urllib.request
+
+STATE = "/var/lib/demos-autostart"
+NAME = re.compile(r"demos-node_(5455[0-9])")
+TRIES = 10   # minutes to wait for the network before giving up
+
+
+def sh(*cmd, timeout=60):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def boot_id():
+    with open("/proc/sys/kernel/random/boot_id") as fh:
+        return fh.read().strip()
+
+
+def stopping():
+    return sh("systemctl", "is-system-running").stdout.strip() == "stopping"
+
+
+def my_ip():
+    found = re.search(r"\bsrc (\S+)", sh("ip", "-4", "route", "get", "1.1.1.1").stdout)
+    return found.group(1) if found else None
+
+
+def containers():
+    """{name: (running, node folder)} of mainnet node containers, or None if Docker isn't ready."""
+    out = sh("docker", "ps", "-a", "--format",
+             '{{.Names}}\t{{.State}}\t{{.Label "com.docker.compose.project.working_dir"}}')
+    if out.returncode != 0:
+        return None
+    rows = (line.split("\t") for line in out.stdout.splitlines())
+    return {r[0]: (r[1] == "running", r[2]) for r in rows if len(r) == 3 and NAME.fullmatch(r[0])}
+
+
+def read_json(url, body=None):
+    data = json.dumps(body).encode() if body else None
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json", "User-Agent": "demos-autostart"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read(5_000_000))
+
+
+def exposed_url(folder):
+    try:
+        with open(os.path.join(folder, ".env")) as fh:
+            found = [l.split("=", 1)[1].strip().strip("'\"") for l in fh if l.startswith("EXPOSED_URL=")]
+        return found[-1].rstrip("/").lower() if found else ""
+    except (OSError, UnicodeError):
+        return ""
+
+
+def node_call(base, message):
+    return read_json(base, {"method": "nodeCall", "params": [{"message": message, "data": {}, "muid": "a"}]})["response"]
+
+
+def peer_urls(peers):
+    return [str((p.get("connection") or {}).get("string", "")).rstrip("/").lower() for p in peers]
+
+
+def bootstrap_urls(folder):
+    """The nodes named in this node's own peer list."""
+    try:
+        with open(os.path.join(folder, "demos_peerlist.json")) as fh:
+            found = [v.get("url") if isinstance(v, dict) else v for v in json.load(fh).values()]
+        return [str(u).rstrip("/").lower() for u in found if str(u).startswith("http")]
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def running_elsewhere(address, url, others):
+    """The other URL that other nodes list for this node key, "" if none, None if none can be asked."""
+    answered = 0
+    # addresses come from other nodes: web ones only (never file:// and the like)
+    for base in [u for u in dict.fromkeys(others) if u.startswith(("http://", "https://")) and u != url][:8]:
+        try:
+            peers = node_call(base, "getPeerlist")
+            for peer, other in zip(peers, peer_urls(peers)):
+                if str(peer.get("identity", "")).lower() == address.lower() and other and other != url:
+                    return other
+            answered += 1
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return "" if answered else None
+
+
+def path(name):
+    return os.path.join(STATE, name + ".json")
+
+
+def load(name):
+    try:
+        with open(path(name)) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save(name, rec):
+    with open(path(name) + ".tmp", "w") as fh:
+        json.dump(rec, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(path(name) + ".tmp", path(name))
+
+
+def notify(folder, text):
+    print(text, flush=True)
+    try:
+        home = pwd.getpwuid(os.stat(folder).st_uid).pw_dir
+        cfg = {}
+        with open(os.path.join(home, ".demos-monitor.env")) as fh:
+            for line in fh:
+                if "=" in line and not line.startswith("#"):
+                    key, value = line.strip().split("=", 1)
+                    cfg[key] = value.strip("'\"")
+        read_json(f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}/sendMessage",
+                  {"chat_id": cfg["TELEGRAM_CHAT_ID"],
+                   "text": f"Demos node {cfg.get('NODE_NAME') or os.uname().nodename}: {text}"})
+    except (OSError, ValueError, KeyError, UnicodeError):
+        pass
+
+
+def start(name, folder):
+    """The team's "start": the same containers and image as before, nothing rebuilt or copied."""
+    owner = pwd.getpwuid(os.stat(folder).st_uid)
+    command = f"cd {shlex.quote(folder)} && ./run --docker --port {NAME.fullmatch(name).group(1)} start"
+    try:
+        # no login shell: a profile that opens byobu would hang here
+        sh("runuser", "-u", owner.pw_name, "--", "env", f"HOME={owner.pw_dir}", f"USER={owner.pw_name}",
+           "bash", "-c", command, timeout=600)
+    except subprocess.TimeoutExpired:
+        return False
+    time.sleep(60)
+    return (containers() or {}).get(name, (False, ""))[0]
+
+
+def after_reboot(name, rec, folder, boot):
+    """One attempt to bring back a node that was running before this boot."""
+    ip = my_ip()
+    other = None
+    if ip and rec.get("address"):
+        other = running_elsewhere(rec["address"], rec.get("url", ""), bootstrap_urls(folder) + rec.get("peers", []))
+    if rec.get("address") and (ip is None or other is None):
+        rec["tries"] = rec.get("tries", 0) + 1 if rec.get("try_boot") == boot else 1
+        rec["try_boot"] = boot
+        if rec["tries"] < TRIES:
+            return save(name, rec)   # the network isn't reachable yet: ask again next minute
+    rec["state"] = "attempted"       # saved first: never a second attempt
+    save(name, rec)
+    reason = None
+    if not rec.get("address"):
+        reason = "its node address was never recorded"
+    elif ip is None or other is None:
+        reason = "the network couldn't be reached to check that this key isn't running elsewhere"
+    elif ip != rec.get("ip") or exposed_url(folder) != rec.get("url"):
+        reason = "this server's address changed"
+    elif other:
+        reason = f"this node key is listed at {other}. Running one key twice gets a validator punished"
+    if reason:
+        return notify(folder, f"the server restarted and the node was NOT started: {reason}.")
+    if start(name, folder):
+        notify(folder, "the server restarted and the node has been started again.")
+    else:
+        notify(folder, "the server restarted and the node could NOT be started. Run:  ~/start-mainnet.sh -d")
+
+
+def tick():
+    if os.path.exists(os.path.join(STATE, "off")) or stopping():
+        return
+    found = containers()
+    if found is None or stopping():
+        return
+    boot = boot_id()
+    known = {f[:-5] for f in os.listdir(STATE) if f.endswith(".json") and NAME.fullmatch(f[:-5])}
+    for name in sorted(known | set(found)):
+        running, folder = found.get(name, (False, ""))
+        rec = load(name)
+        if running:
+            if not os.path.isabs(folder):
+                continue
+            port = NAME.fullmatch(name).group(1)
+            try:
+                rec["address"] = str(read_json(f"http://localhost:{port}/publickey"))
+                peers = node_call(f"http://localhost:{port}", "getPeerlist")
+                rec["peers"] = [u for p, u in zip(peers, peer_urls(peers))
+                                if u and p.get("identity") != rec["address"]][:8] or rec.get("peers", [])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass                  # still booting: keep what we had
+            rec.update(state="running", boot=boot, ip=my_ip() or rec.get("ip"), url=exposed_url(folder))
+            save(name, rec)
+        elif rec.get("state") == "running":
+            if stopping():
+                return
+            if rec.get("boot") == boot or name not in found or not os.path.isfile(os.path.join(folder, "run")):
+                rec["state"] = "stopped"
+                save(name, rec)
+            else:
+                after_reboot(name, rec, folder, boot)
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if os.geteuid() != 0:
+        sys.exit("Run it with sudo:  sudo demos-autostart " + action)
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    if action == "tick":
+        tick()
+    elif action == "off":
+        for f in os.listdir(STATE):
+            os.remove(os.path.join(STATE, f))
+        open(os.path.join(STATE, "off"), "w").close()
+        print("Start on boot is off: after a reboot, start the node yourself.")
+    elif action == "on":
+        if os.path.exists(os.path.join(STATE, "off")):
+            os.remove(os.path.join(STATE, "off"))
+        print("Start on boot is on. A running node is noted within a minute.")
+    elif action == "status":
+        print("Start on boot: " + ("off" if os.path.exists(os.path.join(STATE, "off")) else "on"))
+        for f in sorted(os.listdir(STATE)):
+            if f.endswith(".json"):
+                rec = load(f[:-5])
+                print(f"  {f[:-5]}: last seen {rec.get('state', '?')}  {rec.get('address', '')}")
+    else:
+        sys.exit("Use: demos-autostart status | on | off")
+
+
+if __name__ == "__main__":
+    main()
+DAUTO
+  if ! cmp -s "$tmp" "$bin"; then install -m 755 -o root -g root "$tmp" "$bin.new" && mv -f "$bin.new" "$bin"; fi
+  rm -f "$tmp"
+  [[ -f "$units/demos-autostart.timer" ]] && systemctl is-enabled --quiet demos-autostart.timer 2>/dev/null && return 0
+  cat > "$units/demos-autostart.service" <<'EOF'
+[Unit]
+Description=Start the Demos node again after a reboot
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/demos-autostart tick
+TimeoutStartSec=20min
+SyslogLevel=notice
+LogLevelMax=notice
+EOF
+  cat > "$units/demos-autostart.timer" <<'EOF'
+[Unit]
+Description=Watch the Demos node so it can be started again after a reboot
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload && systemctl enable --now demos-autostart.timer >/dev/null 2>&1 \
+    && log "start on boot installed for beta mainnet nodes" || warn "Couldn't set up start on boot."
+  return 0
+}
+
 rollback() {
   local prev="$STATE/previous" n=0
   [[ -d "$prev" ]] && compgen -G "$prev/*" >/dev/null || die "No earlier versions saved yet."
@@ -3087,7 +3370,7 @@ while [[ $# -gt 0 ]]; do
     --rollback) MODE=rollback ;;
     --auto) MODE=auto; AUTO_ARG="${2:-}"; shift ;;
     --no-auto) NO_AUTO=1 ;;
-    -h|--help) sed -n '2,20p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "Unknown option: $1 (see --help)" ;;
   esac
   shift
@@ -3106,6 +3389,7 @@ case "$MODE" in
 esac
 
 ensure_sudoers
+[[ "$MODE" == check ]] || ensure_autostart || true   # never let it stop an update
 if systemctl is-enabled --quiet demos-update.timer 2>/dev/null && ! grep -qs '^RandomizedDelaySec=30min' /etc/systemd/system/demos-update.timer; then
   timer_units; systemctl restart demos-update.timer 2>/dev/null || true
   log "timer updated: now also checks after every restart"
