@@ -1365,6 +1365,7 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 #   demos-mainnet sign-page               check the NFT signing page and show how to open it
 #   demos-mainnet update-node             node update: the Demos team's newest code (asks for password)
 #   demos-mainnet shutdown                node-shutdown: stop the node (asks for password)
+#   demos-mainnet startup                 node-startup: start a stopped node (asks for password)
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -1706,9 +1707,43 @@ shutdown_node() {
   su "$(id -un)" -c true </dev/tty || { warn "That password wasn't accepted. The node is still running."; exit 3; }
   ./run --docker --port "$port" stop || die "The stop command failed. Check with:  demos-mainnet status"
   if grep -qx "demos-node_$port" <<< "$(docker ps --format '{{.Names}}')"; then die "The node is still running. Check with:  demos-mainnet status"; fi
-  ok "The node is stopped. To start it again:  ~/start-mainnet.sh -d"
+  ok "The node is stopped. To start it again: launcher option 12, or ~/start-mainnet.sh -d"
   echo "  It stays stopped, also after a reboot (give it a minute before rebooting)."
 }
+startup_node() {
+  local port answer i
+  [[ -d "$NODE_DIR" && -f "$NODE_DIR/.env" ]] || die "No node at $NODE_DIR."
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
+  [[ "$port" == 5455* ]] || die "This is for beta mainnet nodes."
+  cd "$NODE_DIR"
+  if grep -qx "demos-node_$port" <<< "$(docker ps --format '{{.Names}}')"; then
+    ok "The node is already running. To restart it, shut it down first, then start it."; return 0
+  fi
+  flock -n "$NODE_DIR/run" true || die "An update is running on this server. Let it finish first."
+  echo "  Start it only if this node's key isn't running on another server."
+  read -r -p "  Start the node on $(hostname)? [y/N]: " answer </dev/tty || answer=""
+  [[ "$answer" == [yY]* ]] || { echo "  Nothing was changed."; exit 3; }
+  echo "  Enter the password of $(id -un), this server's node user (nothing shows as you type)."
+  su "$(id -un)" -c true </dev/tty || { warn "That password wasn't accepted. Nothing was changed."; exit 3; }
+  ./run --docker --port "$port" -d </dev/null || die "The node didn't start (see above)."
+  echo "  Started. Waiting for it to be ready (up to 5 minutes)..."
+  for (( i = 0; i < 30; i++ )); do
+    sleep 10
+    if curl -s -m 8 "http://localhost:$port/health" 2>/dev/null | grep -qE '"ready": ?true'; then
+      ok "The node is running and ready."
+      echo "  Watch its log:  docker logs -f --tail 100 demos-node_$port"
+      return 0
+    fi
+  done
+  warn "It isn't ready yet. Check in a few minutes with:  demos-mainnet status"
+  exit 1
+}
+if [[ "${1:-}" == startup ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  for c in curl docker; do command -v "$c" >/dev/null || die "$c is missing"; done
+  startup_node
+  exit 0
+fi
 if [[ "${1:-}" == shutdown ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   command -v docker >/dev/null || die "docker is missing"
@@ -1780,7 +1815,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
