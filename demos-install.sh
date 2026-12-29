@@ -722,7 +722,7 @@ ready_check() {
   fi
 }
 
-# ----------------------------------------------------------------------- 11. back up your keys
+# ----------------------------------------------------------------------- 10. back up your keys
 backup_keys() {
   [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
   ask_server
@@ -755,7 +755,7 @@ backup_keys() {
   say "Backup saved in $dir"
 }
 
-# ------------------------------------------------------------------- 12. restore from a backup
+# ------------------------------------------------------------------- 10. restore from a backup
 pick_backup() {  # sets BDIR to a folder made by option 10
   local root="$HOME/demos-backups" newest="" d
   if [[ -d "$root" ]]; then
@@ -832,14 +832,15 @@ restore_fleet() {
   cp "$BDIR/fleet.conf" "$conf" && chmod 600 "$conf" && ok "Fleet list restored"
 }
 
-restore_menu() {
-  echo "    a) Node identity (onto a server)"
-  echo "    s) SSH key (onto this computer)"
-  echo "    b) Back"
-  local w; read -rp "  Restore what? " w
+backup_menu() {
+  echo "    1) Back up your node key and SSH key"
+  echo "    2) Restore the node identity (onto a server)"
+  echo "    3) Restore the SSH key (onto this computer)"
+  local w; read -rp "  Choose 1, 2 or 3 (Enter to go back): " w
   case "$w" in
-    a|A) restore_identity ;;
-    s|S) restore_ssh_key ;;
+    1) backup_keys ;;
+    2) restore_identity ;;
+    3) restore_ssh_key ;;
     *) return 0 ;;
   esac
 }
@@ -870,12 +871,11 @@ while :; do
     printf '\033[90m    8) Move to Beta Mainnet   Coming Soon!\033[0m\n'
   fi
   echo "    9) Node dashboard (live web page of your fleet, on this computer)"
-  echo "   10) Back up your node key and SSH key"
-  echo "   11) Restore from a backup (node identity, or SSH key)"
-  echo "   12) Shut down or restart a node (asks for its password)"
-  echo "   13) Command list (what to type on your server)"
+  echo "   10) Back up or restore (node identity and SSH key)"
+  echo "   11) Shut down or restart a node (asks for its password)"
+  echo "   12) Command list (what to type on your server)"
   echo "    q) Quit"
-  read -rp "  Choose 1-13 or q: " CHOICE
+  read -rp "  Choose 1-12 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -891,11 +891,10 @@ while :; do
          run_addon "$ACT"
        fi ;;
     9) dashboard ;;
-    10) backup_keys ;;
-    11) restore_menu ;;
-    12) node_power ;;
-    13) command_list ;;
+    10) backup_menu ;;
+    11) node_power ;;
+    12) command_list ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 13, or q." ;;
+    *) warn "Type a number from 1 to 12, or q." ;;
   esac
 done

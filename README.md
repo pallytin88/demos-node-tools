@@ -19,10 +19,9 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 7. Stake Node NFT | For a synced beta mainnet node: lists the approved NFTs in your wallet, shows how to sign, takes the pasted command and stakes |
 | 8. Move to Beta Mainnet | For nodes installed on testnet or the stabilisation branch (new installs go to beta mainnet by themselves). It gets the Demos team's latest signed values, stops the old node, keeps its folder aside untouched and installs `mainbeta` fresh with the same node key. No old database, `.env` or peer list is reused |
 | 9. Node dashboard | A live web page on your own computer showing every node in your fleet: online or down, block height, peers, readiness and NFT staking. Needs Python 3.8+. Read-only, and only your computer can open it |
-| 10. Back up your node key and SSH key | Saves to `demos-backups` in your home folder: the node key (encrypted on the server with your passphrase), your SSH key, your fleet list and restore instructions |
-| 11. Restore from a backup | **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
-| 12. Shut down or restart a node | Choose start or shut down, then the node. Each asks for a yes and the node user's password, one server at a time (on the server: `demos-mainnet startup` and `demos-mainnet shutdown`) |
-| 13. Command list | The most useful commands to type on your server (there: `demos-mainnet commands`) |
+| 10. Back up or restore | **Back up:** saves to `demos-backups` in your home folder: the node key (encrypted on the server with your passphrase), your SSH key, your fleet list and restore instructions. **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
+| 11. Shut down or restart a node | Choose start or shut down, then the node. Each asks for a yes and the node user's password, one server at a time (on the server: `demos-mainnet startup` and `demos-mainnet shutdown`) |
+| 12. Command list | The most useful commands to type on your server (there: `demos-mainnet commands`) |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 

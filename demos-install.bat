@@ -56,13 +56,12 @@ if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     7^) Stake Node NFT   
 if not "%MAINNET_OPEN%"=="yes" if defined ESC echo %ESC%[90m    8^) Move to Beta Mainnet   Coming Soon!%ESC%[0m
 if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Move to Beta Mainnet   Coming Soon!
 echo     9^) Node dashboard ^(live web page of your fleet, on this computer^)
-echo    10^) Back up your node key and SSH key
-echo    11^) Restore from a backup ^(node identity, or SSH key^)
-echo    12^) Shut down or restart a node ^(asks for its password^)
-echo    13^) Command list ^(what to type on your server^)
+echo    10^) Back up or restore ^(node identity and SSH key^)
+echo    11^) Shut down or restart a node ^(asks for its password^)
+echo    12^) Command list ^(what to type on your server^)
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-13 or q: "
+set /p "CHOICE=  Choose 1-12 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -72,12 +71,11 @@ if "%CHOICE%"=="6" goto :security
 if "%CHOICE%"=="7" goto :stake
 if "%CHOICE%"=="8" goto :mainnet
 if "%CHOICE%"=="9" goto :dashboard
-if "%CHOICE%"=="10" goto :backupkeys
-if "%CHOICE%"=="11" goto :restore
-if "%CHOICE%"=="12" goto :nodepower
-if "%CHOICE%"=="13" goto :cmdlist
+if "%CHOICE%"=="10" goto :backupmenu
+if "%CHOICE%"=="11" goto :nodepower
+if "%CHOICE%"=="12" goto :cmdlist
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 13, or q.
+echo   Type a number from 1 to 12, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -606,7 +604,18 @@ set /p "ANS=  Has the Demos team told you that your node can join now? [y/N]: "
 if /i "%ANS:~0,1%"=="y" goto :addon
 goto :menu
 
-rem ================================================================= 11. back up your keys
+rem ======================================================== 10. back up or restore your keys
+:backupmenu
+echo     1^) Back up your node key and SSH key
+echo     2^) Restore the node identity ^(onto a server^)
+echo     3^) Restore the SSH key ^(onto this computer^)
+set "BW="
+set /p "BW=  Choose 1, 2 or 3 (Enter to go back): "
+if "%BW%"=="1" goto :backupkeys
+if "%BW%"=="2" goto :restoreid
+if "%BW%"=="3" goto :restoressh
+goto :menu
+
 :backupkeys
 if not defined LOCAL goto :backup2
 echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
@@ -650,16 +659,7 @@ goto :menu
 echo   Couldn't copy the backup to this computer. Run this option again.
 goto :menu
 
-rem ================================================================ 12. restore from a backup
-:restore
-echo     a^) Node identity ^(onto a server^)
-echo     s^) SSH key ^(onto this computer^)
-echo     b^) Back
-set "RW="
-set /p "RW=  Restore what? "
-if /i "%RW%"=="a" goto :restoreid
-if /i "%RW%"=="s" goto :restoressh
-goto :menu
+rem ================================================================ 10. restore from a backup
 
 :restoreid
 if not defined LOCAL goto :restoreid2
