@@ -37,6 +37,7 @@ call :checkself
 set "MAINNET_OPEN=no"
 rem optional password on this menu (option 14), asked before anything else is done
 set "LOCK=%USERPROFILE%\demos-fleet\installer.lock"
+set "RECOVERY=%USERPROFILE%\demos-fleet\installer.recovery"
 call :unlock
 if not "%UNLOCKED%"=="1" goto :end
 if defined LOCAL goto :menu
@@ -357,12 +358,17 @@ ssh-keygen -y -f "%LOCK%" >nul
 if not "%ERRORLEVEL%"=="0" goto :passwrong
 if "%ACT%"=="1" goto :passnew
 del /q "%LOCK%"
+if exist "%RECOVERY%" del /q "%RECOVERY%"
 echo   Password removed.
 goto :menu
 :passwrong
 echo   ! Wrong password. Nothing was changed.
 goto :menu
 :passnew
+call :setpass
+goto :menu
+
+:setpass
 rem written to a temporary file first, so a cancelled change keeps the old one
 if not exist "%USERPROFILE%\demos-fleet\" mkdir "%USERPROFILE%\demos-fleet"
 if exist "%LOCK%.new" del /q "%LOCK%.new"
@@ -374,17 +380,39 @@ ssh-keygen -y -P "" -f "%LOCK%.new" >nul 2>nul
 if "%ERRORLEVEL%"=="0" goto :passempty
 move /y "%LOCK%.new" "%LOCK%" >nul
 echo   Password set. You'll be asked for it each time the installer opens.
-echo   It locks this menu only: also lock your computer. Forgot it? Delete this file:
-echo     "%LOCK%"
-goto :menu
+echo   It locks this menu only: also lock your computer.
+call :newcode
+exit /b 0
 :passempty
 del /q "%LOCK%.new"
 echo   ! An empty password protects nothing. Nothing was changed.
-goto :menu
+exit /b 0
 :passfail
 if exist "%LOCK%.new" del /q "%LOCK%.new"
 echo   ! Nothing was changed.
-goto :menu
+exit /b 0
+
+:newcode
+rem shown once; only a file it opens is kept
+set "CODE="
+for /f %%c in ('powershell -NoProfile -Command "[guid]::NewGuid().ToString()"') do set "CODE=%%c"
+if exist "%RECOVERY%" del /q "%RECOVERY%"
+if not defined CODE goto :nocode
+set "CODE=%CODE:~0,23%"
+ssh-keygen -q -t ed25519 -C installer-recovery -N "%CODE%" -f "%RECOVERY%"
+if not "%ERRORLEVEL%"=="0" goto :nocode
+if exist "%RECOVERY%.pub" del /q "%RECOVERY%.pub"
+echo.
+echo   YOUR RECOVERY CODE ^(shown only now^):   %CODE%
+echo   Write it down and keep it somewhere safe. It resets a forgotten password.
+echo   This is not a wallet seed phrase. Never type a seed phrase into this installer.
+set "CODE="
+set "BACK="
+set /p "BACK=  Press Enter once you've written it down: "
+exit /b 0
+:nocode
+echo   ! No recovery code could be made.
+exit /b 0
 
 :unlock
 set "UNLOCKED=1"
@@ -397,7 +425,44 @@ ssh-keygen -y -f "%LOCK%" >nul
 if "%ERRORLEVEL%"=="0" goto :unlocked
 set /a TRIES+=1
 if %TRIES% lss 3 goto :unlocktry
-echo   ! Wrong password.
+:forgot
+echo   ! Wrong password. Forgot it?
+echo     1^) Use your recovery code, then set a new password
+echo     2^) Start over: clear the server list on this computer, then add your servers again
+set "ACT="
+set /p "ACT=  Choose 1 or 2 (Enter to close): "
+if "%ACT%"=="1" goto :recover
+if "%ACT%"=="2" goto :startover
+exit /b 0
+:recover
+if not exist "%RECOVERY%" goto :norecovery
+echo   At "Enter passphrase", type your recovery code, with its dashes.
+set "TRIES=0"
+:recovertry
+ssh-keygen -y -f "%RECOVERY%" >nul
+if "%ERRORLEVEL%"=="0" goto :recovered
+set /a TRIES+=1
+if %TRIES% lss 3 goto :recovertry
+echo   ! Wrong recovery code.
+exit /b 0
+:recovered
+echo   Recovery code accepted.
+set "UNLOCKED=1"
+call :setpass
+exit /b 0
+:norecovery
+echo   ! No recovery code was made for this password. Open the installer again and choose Start over.
+exit /b 0
+:startover
+echo   Your nodes keep running and your SSH key stays. The server list is set aside, not deleted.
+set "SURE="
+set /p "SURE=  Type START OVER to confirm: "
+if not "%SURE%"=="START OVER" exit /b 0
+if exist "%USERPROFILE%\demos-fleet\fleet.conf" ren "%USERPROFILE%\demos-fleet\fleet.conf" "fleet.conf.before-start-over-%RANDOM%%RANDOM%"
+del /q "%LOCK%"
+if exist "%RECOVERY%" del /q "%RECOVERY%"
+echo   Started over. Add each server again with option 5, then set a new password with option 14 if you like.
+set "UNLOCKED=1"
 exit /b 0
 :unlocked
 set "UNLOCKED=1"

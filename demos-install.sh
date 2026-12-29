@@ -343,6 +343,7 @@ CMDS
 # Optional password on this menu. The lock is a key file protected by the password: ssh-keygen
 # asks for it (hidden) and checks it, so nothing readable is stored. demos-install.bat uses the same file.
 LOCK="$HOME/demos-fleet/installer.lock"
+RECOVERY="$HOME/demos-fleet/installer.recovery"   # the same kind of file, opened by the recovery code
 
 lock_opens() { ssh-keygen -y -f "$LOCK" >/dev/null; }
 
@@ -353,7 +354,46 @@ unlock_installer() {  # asked before anything else is done
   for i in 1 2 3; do
     if lock_opens; then return 0; fi
   done
-  die "Wrong password."
+  forgot_password
+}
+
+forgot_password() {  # returns only if the person may go on to the menu
+  local act i sure
+  echo "  Wrong password. Forgot it?"
+  echo "    1) Use your recovery code, then set a new password"
+  echo "    2) Start over: clear the server list on this computer, then add your servers again"
+  read -rp "  Choose 1 or 2 (Enter to close): " act
+  case "$act" in
+    1) [[ -f "$RECOVERY" ]] || die "No recovery code was made for this password. Open the installer again and choose Start over."
+       echo "  At \"Enter passphrase\", type your recovery code, with its dashes."
+       for i in 1 2 3; do
+         if ssh-keygen -y -f "$RECOVERY" >/dev/null; then ok "Recovery code accepted."; new_password; return 0; fi
+       done
+       die "Wrong recovery code." ;;
+    2) echo "  Your nodes keep running and your SSH key stays. The server list is set aside, not deleted."
+       read -rp "  Type START OVER to confirm: " sure
+       [[ "$sure" == "START OVER" ]] || die "Nothing was changed."
+       if [[ -f "$HOME/demos-fleet/fleet.conf" ]]; then
+         mv "$HOME/demos-fleet/fleet.conf" "$HOME/demos-fleet/fleet.conf.before-start-over-$(date +%Y%m%d-%H%M%S)"
+       fi
+       rm -f "$LOCK" "$RECOVERY"
+       ok "Started over. Add each server again with option 5, then set a new password with option 14 if you like." ;;
+    *) die "Wrong password." ;;
+  esac
+}
+
+new_recovery_code() {  # shown once; only a file it opens is kept
+  local h code
+  h=$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n')
+  code="${h:0:4}-${h:4:4}-${h:8:4}-${h:12:4}-${h:16:4}"
+  rm -f "$RECOVERY" "$RECOVERY.pub"
+  if ! ssh-keygen -q -t ed25519 -C installer-recovery -N "$code" -f "$RECOVERY"; then warn "No recovery code could be made."; return 0; fi
+  rm -f "$RECOVERY.pub"
+  echo
+  echo "  YOUR RECOVERY CODE (shown only now):   $code"
+  echo "  Write it down and keep it somewhere safe. It resets a forgotten password."
+  echo "  This is not a wallet seed phrase. Never type a seed phrase into this installer."
+  read -rp "  Press Enter once you've written it down: " _
 }
 
 new_password() {  # writes to a temporary file first, so a cancelled change keeps the old one
@@ -366,7 +406,8 @@ new_password() {  # writes to a temporary file first, so a cancelled change keep
   if ssh-keygen -y -P "" -f "$tmp" >/dev/null 2>&1; then rm -f "$tmp"; warn "An empty password protects nothing. Nothing was changed."; return 0; fi
   mv -f "$tmp" "$LOCK"
   ok "Password set. You'll be asked for it each time the installer opens."
-  echo "  It locks this menu only: also lock your computer. Forgot it? Delete this file:  $LOCK"
+  echo "  It locks this menu only: also lock your computer."
+  new_recovery_code
 }
 
 password_menu() {
@@ -378,7 +419,7 @@ password_menu() {
   [[ "$act" == [12] ]] || return 0
   echo "  First the current password:"
   if ! lock_opens; then warn "Wrong password. Nothing was changed."; return 0; fi
-  if [[ "$act" == 1 ]]; then new_password; else rm -f "$LOCK"; ok "Password removed."; fi
+  if [[ "$act" == 1 ]]; then new_password; else rm -f "$LOCK" "$RECOVERY"; ok "Password removed."; fi
 }
 
 check_updates() {
