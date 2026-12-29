@@ -2360,6 +2360,17 @@ def health_ready(base):
     return ready if isinstance(ready, bool) else None
 
 
+def node_build(base):
+    """The code the node is running, like "6efbaae (1.0.0-rc.35)", or "" if it doesn't say."""
+    try:
+        v = node_call(base.rstrip("/"), "getNetworkInfo")["nodeVersion"]
+        short, version = str(v.get("commitShort") or ""), str(v.get("version") or "")
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    short = short[:12] if short.isalnum() else ""
+    return f"{short} ({version[:30]})" if short and version else short
+
+
 def node_info(base):
     """A node's /info. Mainnet nodes refuse it without a gateway (403), so the same
     facts are then read through the calls they still answer."""
@@ -2481,7 +2492,8 @@ def check(cfg, state, now):
     block, ready = own_block(info)
     peers = peer_blocks(info)
     conn = info.get("connectionString", "")
-    summary.append(f"Version: {info.get('version', '?')}")
+    build = node_build(cfg["NODE_URL"])
+    summary.append(f"Build: {build}" if build else f"Version: {info.get('version', '?')}")
     if address_line(state):
         summary.append(address_line(state))
     summary.append(f"URL: {conn}")
