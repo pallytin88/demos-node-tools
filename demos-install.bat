@@ -353,16 +353,21 @@ echo     2^) Remove the password
 set "ACT="
 set /p "ACT=  Choose 1 or 2 (Enter to go back): "
 if not "%ACT%"=="1" if not "%ACT%"=="2" goto :menu
-echo   First the current password:
+echo   First your current password ^(at "Enter passphrase"^):
 ssh-keygen -y -f "%LOCK%" >nul
+if "%ERRORLEVEL%"=="0" goto :passok
+if not exist "%RECOVERY%" goto :passwrong
+echo   That isn't the password. Forgot it? Type your recovery code, with its dashes ^(Enter to cancel^):
+ssh-keygen -y -f "%RECOVERY%" >nul
 if not "%ERRORLEVEL%"=="0" goto :passwrong
+:passok
 if "%ACT%"=="1" goto :passnew
 del /q "%LOCK%"
 if exist "%RECOVERY%" del /q "%RECOVERY%"
 echo   Password removed.
 goto :menu
 :passwrong
-echo   ! Wrong password. Nothing was changed.
+echo   ! Not accepted. Nothing was changed.
 goto :menu
 :passnew
 call :setpass

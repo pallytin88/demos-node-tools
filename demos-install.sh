@@ -417,8 +417,12 @@ password_menu() {
   echo "    2) Remove the password"
   read -rp "  Choose 1 or 2 (Enter to go back): " act
   [[ "$act" == [12] ]] || return 0
-  echo "  First the current password:"
-  if ! lock_opens; then warn "Wrong password. Nothing was changed."; return 0; fi
+  echo "  First your current password (at \"Enter passphrase\"):"
+  if ! lock_opens; then
+    [[ -f "$RECOVERY" ]] || { warn "Wrong password. Nothing was changed."; return 0; }
+    echo "  That isn't the password. Forgot it? Type your recovery code, with its dashes (Enter to cancel):"
+    if ! ssh-keygen -y -f "$RECOVERY" >/dev/null; then warn "Not accepted. Nothing was changed."; return 0; fi
+  fi
   if [[ "$act" == 1 ]]; then new_password; else rm -f "$LOCK" "$RECOVERY"; ok "Password removed."; fi
 }
 
