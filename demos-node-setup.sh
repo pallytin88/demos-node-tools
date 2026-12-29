@@ -1754,8 +1754,8 @@ START AND STOP (asks for your password)
   demos-mainnet shutdown         shut it down
 
 DID THE SERVER REBOOT?
-  last -x reboot shutdown | head -5
-                                 when it rebooted or shut down
+  sudo journalctl --list-boots | tail -5
+                                 each time the server started, newest last
   sudo journalctl -u demos-autostart --since today | tail -15
                                  whether the node was started again
 
