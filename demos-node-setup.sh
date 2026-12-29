@@ -2259,7 +2259,7 @@ and delete it once the new node has run well for a while.
          Not in that window?  cd ~/node && ./run --docker --port $NODE_PORT down
       3. Start it again:  ~/start-mainnet.sh
       4. Press F6 to leave it running, then check:  demos-mainnet status
-  After a server reboot, a node that was running is started again within a few minutes
+  After a server reboot, a node that was running is started again within a few minutes (type byobu to see its log)
   (turn that off with: sudo demos-autostart off). If it isn't running, do steps 1, 3 and 4.
 
   Undo: stop it, run  demos-switch rollback , then start testnet with ~/start-node.sh
@@ -3341,6 +3341,23 @@ def notify(folder, text):
         pass
 
 
+def open_window(name, owner):
+    """A byobu window showing the node's log, so logging in and typing byobu shows it."""
+    port = NAME.fullmatch(name).group(1)
+    show = ("echo 'Started again after a reboot. This is the log: Ctrl+C closes it, the node keeps running.'; "
+            f"echo 'To stop the node:  cd ~/node && ./run --docker --port {port} down'; "
+            f"docker logs -f --tail 100 {name}; exec bash")
+    try:
+        # its own scope: otherwise systemd closes the window when this check finishes
+        sh("systemd-run", "--scope", "--quiet", "--collect",
+           "runuser", "-u", owner.pw_name, "--", "env", "-i",
+           f"HOME={owner.pw_dir}", f"USER={owner.pw_name}", f"LOGNAME={owner.pw_name}", "SHELL=/bin/bash",
+           "LANG=C.UTF-8", "TERM=xterm-256color", "PATH=/usr/local/bin:/usr/bin:/bin",
+           "byobu", "new-session", "-d", "-s", "demos-node", "-c", owner.pw_dir, show)
+    except (OSError, subprocess.TimeoutExpired):
+        pass   # the node runs either way
+
+
 def start(name, folder):
     """The team's "start": the same containers and image as before, nothing rebuilt or copied."""
     owner = pwd.getpwuid(os.stat(folder).st_uid)
@@ -3352,7 +3369,10 @@ def start(name, folder):
     except subprocess.TimeoutExpired:
         return False
     time.sleep(60)
-    return (containers() or {}).get(name, (False, ""))[0]
+    up = (containers() or {}).get(name, (False, ""))[0]
+    if up:
+        open_window(name, owner)
+    return up
 
 
 def after_reboot(name, rec, folder, boot):
@@ -3380,7 +3400,7 @@ def after_reboot(name, rec, folder, boot):
     if reason:
         return notify(folder, f"the server restarted and the node was NOT started: {reason}.")
     if start(name, folder):
-        notify(folder, "the server restarted and the node has been started again.")
+        notify(folder, "the server restarted and the node has been started again. Type byobu to see its log.")
     else:
         notify(folder, "the server restarted and the node could NOT be started. Run:  ~/start-mainnet.sh -d")
 
