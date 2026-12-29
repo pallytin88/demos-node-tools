@@ -1363,7 +1363,7 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 #   demos-mainnet status                  after the move: running, syncing, synced or validating
 #   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
 #   demos-mainnet sign-page               check the NFT signing page and show how to open it
-#   demos-mainnet update-node             install the Demos team's newest node code
+#   demos-mainnet update-node             node update: the Demos team's newest code (asks for password)
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -1696,11 +1696,14 @@ update_node() {
   state=$(network_height)
   [[ -z "$state" ]] || other_nodes_ok "$state" "$port" || exit 1
 
-  info "New node code from the Demos team: ${running:0:7} -> ${target:0:7}"
+  info "Node update from the Demos team: ${running:0:7} -> ${target:0:7}"
   git log --no-merges --format='    %s' "$running..$target" | head -n 15
   echo
   read -r -p "  Has the Demos team told validators to update? Update this node now? [y/N]: " answer </dev/tty || answer=""
   [[ "$answer" == [yY]* ]] || { echo "  Nothing was changed."; exit 3; }
+  # asked every time, also where sudo needs no password: an open session or a copied key isn't enough
+  echo "  To go ahead, enter the password of $(id -un), this server's node user (nothing shows as you type)."
+  su "$(id -un)" -c true </dev/tty || { warn "That password wasn't accepted. Nothing was changed."; exit 3; }
 
   img=$(docker inspect -f '{{.Image}}' "demos-node_$port")
   docker tag "$img" demos-node:before-update
@@ -3164,7 +3167,7 @@ node_code_status() {
       echo "  Node code ($d, branch ${branch:-?}): $behind new commit(s) from the Demos team"
       echo "    $(runuser -u "$owner" -- git -C "$d" log -1 --format='newest: %s (%cs)' '@{u}' 2>/dev/null)"
       if [[ -n "$port" ]]; then
-        echo "    When the team says to update: launcher option 2, then 'Node software'."
+        echo "    When the team says to update: launcher option 2, then 'Node update'."
       else
         echo "    To get them: stop the node (Ctrl+C in byobu) and start it again with ~/start-node.sh"
       fi
