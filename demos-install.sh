@@ -279,6 +279,14 @@ update_node_software() {  # the Demos team's node code, one server at a time
   ok "Done"
 }
 
+shutdown_node() {  # one server at a time, on purpose
+  echo "  Shuts down the node on one server. It asks for that server's password."
+  ask_server; ensure_key; ask_node_user
+  ssh -t -p "$PORT" -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$LOGIN@$IP" \
+    'sudo /usr/local/sbin/demos-update --quiet; grep -q node-shutdown /usr/local/bin/demos-mainnet || { echo "Update this server'"'"'s helper tools first (option 2)."; exit 42; }; demos-mainnet shutdown' \
+    || warn "The node was not shut down, or it could not be confirmed (see above)."
+}
+
 check_updates() {
   [[ -z "$LOCAL" ]] || die "Update checks need the GitHub repository (this copy runs in --local mode)."
   local conf="$HOME/demos-fleet/fleet.conf" nodes=""
@@ -805,8 +813,9 @@ while :; do
   echo "    9) Node dashboard (live web page of your fleet, on this computer)"
   echo "   10) Back up your node key and SSH key"
   echo "   11) Restore from a backup (node identity, or SSH key)"
+  echo "   12) Shut down a node (asks for its password)"
   echo "    q) Quit"
-  read -rp "  Choose 1-11 or q: " CHOICE
+  read -rp "  Choose 1-12 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -824,7 +833,8 @@ while :; do
     9) dashboard ;;
     10) backup_keys ;;
     11) restore_menu ;;
+    12) shutdown_node ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 11, or q." ;;
+    *) warn "Type a number from 1 to 12, or q." ;;
   esac
 done

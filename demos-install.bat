@@ -58,9 +58,10 @@ if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Move to Beta Main
 echo     9^) Node dashboard ^(live web page of your fleet, on this computer^)
 echo    10^) Back up your node key and SSH key
 echo    11^) Restore from a backup ^(node identity, or SSH key^)
+echo    12^) Shut down a node ^(asks for its password^)
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-11 or q: "
+set /p "CHOICE=  Choose 1-12 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -72,8 +73,9 @@ if "%CHOICE%"=="8" goto :mainnet
 if "%CHOICE%"=="9" goto :dashboard
 if "%CHOICE%"=="10" goto :backupkeys
 if "%CHOICE%"=="11" goto :restore
+if "%CHOICE%"=="12" goto :shutdownnode
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 11, or q.
+echo   Type a number from 1 to 12, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -251,6 +253,16 @@ echo   ! Stopped at %1, so the remaining nodes were not touched.
 echo     If the connection dropped, the update may still be running there: check with demos-mainnet status.
 set "STOPPED=1"
 exit /b 0
+
+:shutdownnode
+echo   Shuts down the node on one server. It asks for that server's password.
+call :askserver || goto :menu
+call :ensurekey
+call :asknodeuser || goto :menu
+set "NODESTOP=sudo /usr/local/sbin/demos-update --quiet; grep -q node-shutdown /usr/local/bin/demos-mainnet || { echo Update the helper tools on this server first, option 2.; exit 42; }; demos-mainnet shutdown"
+ssh -t -o ServerAliveInterval=30 %OPTS% %LOGIN%@%IP% "%NODESTOP%"
+if errorlevel 1 echo   ! The node was not shut down, or it could not be confirmed ^(see above^).
+goto :menu
 
 :checkone
 call :askserver || goto :menu
