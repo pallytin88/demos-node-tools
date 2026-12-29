@@ -325,8 +325,8 @@ echo   demos-mainnet startup          start a stopped node
 echo   demos-mainnet shutdown         shut it down
 echo.
 echo DID THE SERVER REBOOT?
-echo   last -x reboot shutdown ^| head -5
-echo                                  when it rebooted or shut down
+echo   sudo journalctl --list-boots ^| tail -5
+echo                                  each time the server started, newest last
 echo   sudo journalctl -u demos-autostart --since today ^| tail -15
 echo                                  whether the node was started again
 echo.
