@@ -36,6 +36,7 @@ if defined LOCAL echo   ^(local mode: uses demos-node-setup.sh from this folder^
 call :checkself
 set "MAINNET_OPEN=no"
 if defined LOCAL goto :menu
+call :fleetupdate
 curl -fsSL --max-time 10 -o "%TEMP%\demos-mainnet-status.txt" %RAW%/mainnet-status >nul 2>nul && findstr /b /c:"MAINNET_OPEN=yes" "%TEMP%\demos-mainnet-status.txt" >nul && set "MAINNET_OPEN=yes"
 call :readycheck
 
@@ -713,6 +714,46 @@ if "%RC%"=="20" echo   ! No demos-update on this node yet: check it with 'One no
 if "%RC%"=="255" echo   ! Couldn't log in as %~3 ^(offline, wrong user or port, or your IP is blocked^).
 if not "%RC%"=="20" if not "%RC%"=="255" echo   ! Couldn't check without a password yet ^(it stops asking after the node's next automatic check^).
 set "NOTCHK=%NOTCHK% %~1"
+exit /b 0
+
+:fleetupdate
+rem Once per new release: update the helper tools on the fleet nodes that have automatic updates on
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" exit /b 0
+curl -fsSL --max-time 10 -o "%TEMP%\demos-sums.txt" %RAW%/SHA256SUMS >nul 2>nul || exit /b 0
+set "SERIAL="
+for /f "tokens=3" %%s in ('findstr /b /c:"# serial " "%TEMP%\demos-sums.txt"') do set "SERIAL=%%s"
+if not defined SERIAL exit /b 0
+set "MARKS=%USERPROFILE%\demos-fleet\.rollout"
+if not exist "%MARKS%\" mkdir "%MARKS%"
+set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
+type nul > "%LISTFILE%"
+set "FLEETACTION=fleetlist"
+call :fleetparse
+set "FLEETACTION="
+for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :updateone %%a %%b %%c %%d
+exit /b 0
+
+:updateone
+set "LAST="
+if exist "%MARKS%\%1" set /p "LAST=" < "%MARKS%\%1"
+if "%LAST%"=="%SERIAL%" exit /b 0
+echo   New version: updating %1 ^(%2^) ...
+ssh -n -p %4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %3@%2 "U=/usr/local/sbin/demos-update; [ -x $U ] || exit 20; systemctl is-enabled --quiet demos-update.timer || exit 21; if [ $(id -u) = 0 ]; then $U --quiet; else sudo -n $U --quiet; fi" >nul 2>nul
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="0" goto :updated
+if "%RC%"=="21" goto :updateoff
+if "%RC%"=="20" echo   ! %1: has no updater yet. Choose 2, then one node, once.
+if "%RC%"=="255" echo   ! %1: couldn't log in ^(offline, wrong user or port, or your IP is blocked^).
+if not "%RC%"=="20" if not "%RC%"=="255" echo   ! %1: the update didn't finish. Check it with option 2.
+exit /b 0
+:updated
+echo   %1: up to date
+> "%MARKS%\%1" echo %SERIAL%
+exit /b 0
+:updateoff
+echo   %1: automatic updates are off, so it was left as it is. Option 2 updates it.
+> "%MARKS%\%1" echo %SERIAL%
 exit /b 0
 
 :readycheck

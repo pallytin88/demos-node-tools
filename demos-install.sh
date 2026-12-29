@@ -483,11 +483,14 @@ fleet_auto_update() {
     out=$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
       'U=/usr/local/sbin/demos-update
        if [ ! -x $U ]; then echo NOUPDATER
+       elif ! systemctl is-enabled --quiet demos-update.timer 2>/dev/null; then echo AUTOOFF
        elif [ "$(id -u)" = 0 ]; then $U --quiet >/dev/null 2>&1 && echo UPDATED || echo FAILED
        elif E=$(sudo -n $U --quiet 2>&1 >/dev/null); then echo UPDATED
        else case "$E" in *password*) echo NEEDPW ;; *) echo FAILED ;; esac; fi' 2>/dev/null) || out=UNREACHABLE
     case "$out" in
       UPDATED)   ok "$name ($ip): up to date"
+                 { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
+      AUTOOFF)   echo "  $name ($ip): automatic updates are off, so it was left as it is. 'Check for updates' updates it."
                  { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
       NEEDPW)    warn "$name ($ip): asks for a password. It stops asking after its next automatic check;"
                  echo "      or update it now with 'Check for updates'."; failed=1 ;;

@@ -58,7 +58,7 @@ The setup runs in a tmux session on the VPS, so a dropped connection doesn't sto
 
 ## Updates
 
-Every node checks this repository every 6 hours and about 5 minutes after every restart, and installs new versions of its helper tools. These are `demos-switch`, `demos-mainnet`, `demos-monitor`, `demos-guard`, `demos-addons`, `demos-update` and the beta mainnet settings. If Telegram alerts are set up, the node sends a message when it updates. Updates never stop, restart or change the node itself; the node's own code is updated by `./run`.
+Every node checks this repository every 6 hours and about 5 minutes after every restart, and installs new versions of its helper tools. These are `demos-switch`, `demos-mainnet`, `demos-monitor`, `demos-guard`, `demos-addons`, `demos-update` and the beta mainnet settings. If Telegram alerts are set up, the node sends a message when it updates. Updates never stop, restart or change the node itself; the node's own code is updated by `./run`. Opening the launcher also updates your fleet's tools once for each new release, on the servers that have automatic updates on.
 
 On the VPS:
 
