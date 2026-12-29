@@ -209,18 +209,27 @@ def fetch_info(ip, timeout=8, port=NODE_PORT):
                                     timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
-    try:
-        return get(url)
-    except urllib.error.HTTPError as err:
-        if err.code != 403:
-            raise
-    # Beta mainnet refuses /info without a gateway: read the same facts from the open calls
     base = f"http://{ip}:{port}"
 
     def call(message):
         body = {"method": "nodeCall", "params": [{"message": message, "data": {}, "muid": "f"}]}
         return get(base, json.dumps(body).encode()).get("response")
 
+    def build():   # the code the node is running
+        try:
+            v = call("getNetworkInfo")["nodeVersion"]
+            short, version = str(v.get("commitShort") or ""), str(v.get("version") or "")
+        except Exception:
+            return ""
+        short = short[:12] if short.isalnum() else ""
+        return f"{short} ({version[:30]})" if short and version else short
+
+    try:
+        return dict(get(url), build=build())
+    except urllib.error.HTTPError as err:
+        if err.code != 403:
+            raise
+    # Beta mainnet refuses /info without a gateway: read the same facts from the open calls
     me, block, peers = get(base + "/publickey"), call("getLastBlockNumber"), call("getPeerlist") or []
     try:
         ready = get(base + "/health").get("ready")
@@ -228,7 +237,7 @@ def fetch_info(ip, timeout=8, port=NODE_PORT):
         ready = None
     mine = {"identity": me, "sync": {"block": block}, "status": {"ready": ready}}
     url = next((((p.get("connection") or {}).get("string", "")) for p in peers if p.get("identity") == me), "")
-    return {"identity": me, "version": "?", "connectionString": url,
+    return {"identity": me, "version": "?", "build": build(), "connectionString": url,
             "peerlist": [mine] + [p for p in peers if p.get("identity") != me]}
 
 
@@ -245,6 +254,7 @@ def summarise(info):
                 peer_blocks.append(block)
     return {
         "version": info.get("version", "?"),
+        "build": info.get("build", ""),
         "url": info.get("connectionString", ""),
         "block": own_block,
         "ready": ready,
@@ -335,7 +345,7 @@ def check_fleet(nodes):
                "peers": "", "ready": "", "problems": []}
         _port, info, s = read_node(n)
         if info:
-            row.update(state="UP", version=s["version"], block=s["block"], peers=s["peers"],
+            row.update(state="UP", version=s["build"].split(" ")[0] or s["version"], block=s["block"], peers=s["peers"],
                        ready=s["ready"], _peer_blocks=s["peer_blocks"], _url=s["url"])
         else:
             row["problems"].append(f"not responding ({s})")
@@ -672,14 +682,14 @@ def web_snapshot(args, seats):
         mainnet = port == 54550
         row = {"name": n["name"], "ip": n["ip"], "network": "Beta mainnet" if mainnet else "Testnet",
                "state": "DOWN", "block": None, "behind": None, "peers": None, "ready": None,
-               "address": "", "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
+               "address": "", "build": "", "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
         address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
         if isinstance(address, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", address):
             row["address"] = address
         if not info:
             row["problems"].append(f"Not responding ({s})")
         else:
-            row.update(block=s["block"], peers=s["peers"], ready=s["ready"])
+            row.update(block=s["block"], peers=s["peers"], ready=s["ready"], build=s["build"])
             if isinstance(s["block"], int):
                 row["behind"] = max(0, tops[port] - s["block"])
             if "localhost" in str(s["url"]) or "127.0.0.1" in str(s["url"]):
@@ -725,7 +735,7 @@ function show(v){return v===null||v===undefined||v===""?"-":String(v)}
 function card(n){
   const c=el("div","card "+n.state),h=el("div","head"),d=el("dl");
   h.append(el("span","",n.name),el("span","",WORD[n.state]));
-  const rows=[["Block",n.block],["Blocks behind",n.behind],["Peers",n.peers],["Ready",n.ready===null?null:n.ready?"Yes":"No"]];
+  const rows=[["Block",n.block],["Blocks behind",n.behind],["Peers",n.peers],["Ready",n.ready===null?null:n.ready?"Yes":"No"],["Build",n.build]];
   if(n.seat)rows.push(["NFT staking",n.seat]);
   if(n.nft)rows.push(["NFT",n.nft]);
   for(const [k,v] of rows)d.append(el("dt","",k),el("dd","",show(v)));
