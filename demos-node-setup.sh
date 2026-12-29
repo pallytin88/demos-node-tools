@@ -1708,7 +1708,7 @@ shutdown_node() {
   su "$(id -un)" -c true </dev/tty || { warn "That password wasn't accepted. The node is still running."; exit 3; }
   ./run --docker --port "$port" stop || die "The stop command failed. Check with:  demos-mainnet status"
   if grep -qx "demos-node_$port" <<< "$(docker ps --format '{{.Names}}')"; then die "The node is still running. Check with:  demos-mainnet status"; fi
-  ok "The node is stopped. To start it again: launcher option 12, or ~/start-mainnet.sh -d"
+  ok "The node is stopped. To start it again: launcher option 11, or ~/start-mainnet.sh -d"
   echo "  It stays stopped, also after a reboot (give it a minute before rebooting)."
 }
 startup_node() {
