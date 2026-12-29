@@ -354,11 +354,11 @@ set "ACT="
 set /p "ACT=  Choose 1 or 2 (Enter to go back): "
 if not "%ACT%"=="1" if not "%ACT%"=="2" goto :menu
 echo   First your current password ^(at "Enter passphrase"^):
-ssh-keygen -y -f "%LOCK%" >nul
+ssh-keygen -y -f "%LOCK%" >nul 2>nul
 if "%ERRORLEVEL%"=="0" goto :passok
 if not exist "%RECOVERY%" goto :passwrong
 echo   That isn't the password. Forgot it? Type your recovery code, with its dashes ^(Enter to cancel^):
-ssh-keygen -y -f "%RECOVERY%" >nul
+ssh-keygen -y -f "%RECOVERY%" >nul 2>nul
 if not "%ERRORLEVEL%"=="0" goto :passwrong
 :passok
 if "%ACT%"=="1" goto :passnew
@@ -426,8 +426,9 @@ set "UNLOCKED=0"
 set "TRIES=0"
 echo   This installer is password protected ^(at "Enter passphrase", type that password^).
 :unlocktry
-ssh-keygen -y -f "%LOCK%" >nul
+ssh-keygen -y -f "%LOCK%" >nul 2>nul
 if "%ERRORLEVEL%"=="0" goto :unlocked
+echo   Not accepted.
 set /a TRIES+=1
 if %TRIES% lss 3 goto :unlocktry
 :forgot
@@ -444,7 +445,7 @@ if not exist "%RECOVERY%" goto :norecovery
 echo   At "Enter passphrase", type your recovery code, with its dashes.
 set "TRIES=0"
 :recovertry
-ssh-keygen -y -f "%RECOVERY%" >nul
+ssh-keygen -y -f "%RECOVERY%" >nul 2>nul
 if "%ERRORLEVEL%"=="0" goto :recovered
 set /a TRIES+=1
 if %TRIES% lss 3 goto :recovertry

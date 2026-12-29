@@ -345,7 +345,7 @@ CMDS
 LOCK="$HOME/demos-fleet/installer.lock"
 RECOVERY="$HOME/demos-fleet/installer.recovery"   # the same kind of file, opened by the recovery code
 
-lock_opens() { ssh-keygen -y -f "$LOCK" >/dev/null; }
+lock_opens() { ssh-keygen -y -f "$LOCK" >/dev/null 2>&1; }   # its errors name the file: not shown
 
 unlock_installer() {  # asked before anything else is done
   local i
@@ -353,6 +353,7 @@ unlock_installer() {  # asked before anything else is done
   echo "  This installer is password protected (at \"Enter passphrase\", type that password)."
   for i in 1 2 3; do
     if lock_opens; then return 0; fi
+    echo "  Not accepted."
   done
   forgot_password
 }
@@ -367,7 +368,7 @@ forgot_password() {  # returns only if the person may go on to the menu
     1) [[ -f "$RECOVERY" ]] || die "No recovery code was made for this password. Open the installer again and choose Start over."
        echo "  At \"Enter passphrase\", type your recovery code, with its dashes."
        for i in 1 2 3; do
-         if ssh-keygen -y -f "$RECOVERY" >/dev/null; then ok "Recovery code accepted."; new_password; return 0; fi
+         if ssh-keygen -y -f "$RECOVERY" >/dev/null 2>&1; then ok "Recovery code accepted."; new_password; return 0; fi
        done
        die "Wrong recovery code." ;;
     2) echo "  Your nodes keep running and your SSH key stays. The server list is set aside, not deleted."
@@ -421,7 +422,7 @@ password_menu() {
   if ! lock_opens; then
     [[ -f "$RECOVERY" ]] || { warn "Wrong password. Nothing was changed."; return 0; }
     echo "  That isn't the password. Forgot it? Type your recovery code, with its dashes (Enter to cancel):"
-    if ! ssh-keygen -y -f "$RECOVERY" >/dev/null; then warn "Not accepted. Nothing was changed."; return 0; fi
+    if ! ssh-keygen -y -f "$RECOVERY" >/dev/null 2>&1; then warn "Not accepted. Nothing was changed."; return 0; fi
   fi
   if [[ "$act" == 1 ]]; then new_password; else rm -f "$LOCK" "$RECOVERY"; ok "Password removed."; fi
 }
