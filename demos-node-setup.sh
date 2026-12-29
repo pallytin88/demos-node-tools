@@ -1364,6 +1364,7 @@ cat > /usr/local/bin/demos-mainnet <<'DMAINNET'
 #   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
 #   demos-mainnet sign-page               check the NFT signing page and show how to open it
 #   demos-mainnet update-node             node update: the Demos team's newest code (asks for password)
+#   demos-mainnet shutdown                node-shutdown: stop the node (asks for password)
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -1688,6 +1689,32 @@ update_node() {
   echo "  It can take an hour: the build, then a wait for a safe moment. The node keeps running until then."
   exec ./run update --port "$port"
 }
+# ----------------------------------------------------------------------------- shutdown
+shutdown_node() {
+  local port answer
+  [[ -d "$NODE_DIR" && -f "$NODE_DIR/.env" ]] || die "No node at $NODE_DIR."
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
+  [[ "$port" == 5455* ]] || die "This is for beta mainnet nodes."
+  cd "$NODE_DIR"
+  if ! grep -qx "demos-node_$port" <<< "$(docker ps --format '{{.Names}}')"; then ok "The node is already stopped."; return 0; fi
+  flock -n "$NODE_DIR/run" true || die "An update is running on this server. Let it finish first."
+  warn "This takes your node offline. It stops signing blocks until you start it again,"
+  echo "  and an offline validator counts against the network."
+  read -r -p "  Shut down the node on $(hostname)? [y/N]: " answer </dev/tty || answer=""
+  [[ "$answer" == [yY]* ]] || { echo "  Nothing was changed."; exit 3; }
+  echo "  Enter the password of $(id -un), this server's node user (nothing shows as you type)."
+  su "$(id -un)" -c true </dev/tty || { warn "That password wasn't accepted. The node is still running."; exit 3; }
+  ./run --docker --port "$port" stop || die "The stop command failed. Check with:  demos-mainnet status"
+  if grep -qx "demos-node_$port" <<< "$(docker ps --format '{{.Names}}')"; then die "The node is still running. Check with:  demos-mainnet status"; fi
+  ok "The node is stopped. To start it again:  ~/start-mainnet.sh -d"
+  echo "  It stays stopped, also after a reboot (give it a minute before rebooting)."
+}
+if [[ "${1:-}" == shutdown ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  command -v docker >/dev/null || die "docker is missing"
+  shutdown_node
+  exit 0
+fi
 if [[ "${1:-}" == update-node ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl python3 docker git; do command -v "$c" >/dev/null || die "$c is missing"; done
@@ -1753,7 +1780,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;
