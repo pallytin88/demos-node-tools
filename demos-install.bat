@@ -44,7 +44,7 @@ call :readycheck
 echo.
 echo   What would you like to do?
 echo     1^) Set up a node ^(a new VPS, or run the setup again on one^)
-echo     2^) Check for updates ^(your whole fleet, or one node^)
+echo     2^) Check for updates ^(helper tools, or the team's node software^)
 echo     3^) Reconnect to a setup that's running
 echo     4^) Set up Telegram Monitoring
 echo     5^) Add a VPS to my fleet
@@ -183,12 +183,15 @@ echo   Update checks need the GitHub repository ^(this copy runs in --local mode
 goto :menu
 :checkupd2
 set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
-if not exist "%FCONF%" goto :checkone
-echo     a^) All nodes in your fleet
-echo     o^) One node, by its IP
 set "WHICH=a"
-set /p "WHICH=  Check which? [a]: "
+if not exist "%FCONF%" set "WHICH=o"
+if exist "%FCONF%" echo     a^) Helper tools on all nodes in your fleet
+echo     o^) Helper tools on one node, by its IP
+echo     n^) Node software from the Demos team ^(one server at a time^)
+set /p "WHICH=  Check which? [%WHICH%]: "
+if /i "%WHICH:~0,1%"=="n" goto :nodesw
 if /i "%WHICH:~0,1%"=="o" goto :checkone
+if not exist "%FCONF%" goto :checkone
 
 rem ---- whole fleet: no passwords, the nodes allow "demos-update --check" and "--quiet"
 set "WAITFILE=%TEMP%\demos-waiting.txt"
@@ -211,6 +214,42 @@ echo   No tool updates waiting on the nodes that could be checked.
 :fleetdone
 if defined NOTCHK echo   Not checked:%NOTCHK%
 goto :menu
+
+:nodesw
+set "NODEUPD=sudo /usr/local/sbin/demos-update --quiet; grep -q update-node /usr/local/bin/demos-mainnet || { echo This server does not have the update command yet: update its helper tools first.; exit 42; }; demos-mainnet update-node"
+echo   This installs the Demos team's newest node code. Do it when the team says to.
+if not exist "%FCONF%" goto :nodeswone
+echo     a^) Every node in your fleet, one at a time
+echo     o^) One node, by its IP
+set "HOW=o"
+set /p "HOW=  Which? [o]: "
+if /i not "%HOW:~0,1%"=="a" goto :nodeswone
+set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
+type nul > "%LISTFILE%"
+set "FLEETACTION=fleetlist"
+call :fleetparse
+set "FLEETACTION="
+set "STOPPED="
+for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :nodeupd %%a %%b %%c %%d
+if not defined STOPPED echo   Done
+goto :menu
+:nodeswone
+call :askserver || goto :menu
+call :ensurekey
+call :asknodeuser || goto :menu
+ssh -t %OPTS% %LOGIN%@%IP% "%NODEUPD%"
+if errorlevel 1 echo   ! The update did not finish ^(see above^).
+goto :menu
+
+:nodeupd
+if defined STOPPED exit /b 0
+echo.
+echo ==^> %1 ^(%2^)
+ssh -t -p %4 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 %3@%2 "%NODEUPD%"
+if not errorlevel 1 exit /b 0
+echo   ! Stopped at %1, so the remaining nodes were not touched.
+set "STOPPED=1"
+exit /b 0
 
 :checkone
 call :askserver || goto :menu

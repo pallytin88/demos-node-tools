@@ -8,6 +8,7 @@
 #   demos-mainnet status                  after the move: running, syncing, synced or validating
 #   demos-mainnet stake                   which NFTs in your wallet can take a seat, and pick one
 #   demos-mainnet sign-page               check the NFT signing page and show how to open it
+#   demos-mainnet update-node             install the Demos team's newest node code
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -278,6 +279,127 @@ confirm_seat() {  # confirm_seat PORT: wait for the seat to appear on the networ
     echo "  (Only if it said \"reported failed on-chain\" above did the stake not go through.)"
   fi
 }
+# ----------------------------------------------------------------------------- update-node
+# Installs the team's newest mainbeta code. The node keeps running while the new image builds and is
+# then recreated. Anything that needs more than that (database, genesis) is refused.
+running_commit() {  # running_commit PORT: the commit the running node was built from, or nothing
+  rpc_call "http://localhost:$1" getNetworkInfo | python3 -c 'import json,re,sys
+c=str(json.load(sys.stdin)["response"]["nodeVersion"]["commit"])
+if re.fullmatch("[0-9a-f]{40}", c): print(c)' 2>/dev/null || true
+}
+health_ready() {  # health_ready PORT: true when the node says it is ready
+  curl -s -m 8 "http://localhost:$1/health" 2>/dev/null \
+    | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("ready") is True else 1)' 2>/dev/null
+}
+other_nodes_ok() {  # other_nodes_ok NET PORT: your other linked nodes must be up before this one restarts
+  local refs url h
+  refs=$(sed -n 's/^REFERENCE_URLS=//p' "$HOME/.demos-monitor.env" 2>/dev/null | tail -n1 | tr -d "\"'\r" | tr ',' ' ')
+  for url in $refs; do
+    [[ "$url" == *:5455* ]] || continue
+    url="${url%/}"
+    h=$(height_of "$url")
+    if [[ -z "$h" ]] || (( $1 - h > 5 )) || ! curl -s -m 8 "$url/health" 2>/dev/null | grep -q '"ready":true'; then
+      warn "Your other node at $url isn't up and level. Wait for it before updating this one."
+      echo "  (No longer yours? Remove it from REFERENCE_URLS in ~/.demos-monitor.env.)"
+      return 1
+    fi
+  done
+  return 0
+}
+compose_data_part() {  # compose_data_part COMMIT: the database service and the volumes of the Docker settings
+  git show "$1:docker-compose.yml" | awk '
+    /^[^ #]/ { top = $1 }
+    /^  [^ #]/ { svc = $1 }
+    /^[[:space:]]*(#|$)/ { next }
+    (top == "volumes:") || (top == "services:" && svc == "postgres:")'
+}
+update_node() {
+  local port running target head before state img log free i ever=0 down=0 answer
+  [[ -d "$NODE_DIR/.git" && -f "$NODE_DIR/.env" ]] || die "No node at $NODE_DIR."
+  port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
+  [[ "$port" == 5455* ]] || die "This is for beta mainnet nodes."
+  cd "$NODE_DIR"
+  grep -qx "demos-node_$port" <<< "$(docker ps --format '{{.Names}}')" \
+    || die "The node isn't running. Start it (~/start-mainnet.sh), wait until it's synced, then update."
+  if grep -qE '^IMAGE_(NAME|TAG)=.' .env; then die "This node runs a released image: follow the Demos team's steps for it."; fi
+  [[ "$(git branch --show-current)" == mainbeta ]] || die "This only handles nodes that follow the mainbeta branch."
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "Files in ~/node were changed by hand (see: git -C ~/node status). Nothing was updated."
+  running=$(running_commit "$port")
+  [[ -n "$running" ]] || die "Couldn't read which version the node is running. Try again in a few minutes."
+  git fetch -q origin mainbeta || die "Couldn't reach the node repository."
+  target=$(git rev-parse origin/mainbeta)
+  if [[ "$running" == "$target" ]]; then ok "The node already runs the newest code (${target:0:7})."; return 0; fi
+  git merge-base --is-ancestor "$running" "$target" 2>/dev/null && git merge-base --is-ancestor HEAD "$target" \
+    || die "This node's code isn't simply behind mainbeta. Ask the Demos team before updating."
+  if ! git diff --quiet "$running" "$target" -- src/migrations data/genesis.json \
+     || [[ "$(compose_data_part "$running")" != "$(compose_data_part "$target")" ]]; then
+    die "This update changes the database or network files, so it needs extra steps. Follow the Demos team's notes. Nothing was changed."
+  fi
+  free=$(df --output=avail -BG "$(docker info -f '{{.DockerRootDir}}')" 2>/dev/null | tail -n1 | tr -dc '0-9')
+  [[ -z "$free" ]] || (( free >= 10 )) || die "Only ${free} GB of disk is free; the build needs room. Free some first (docker builder prune)."
+  before=$(brief_status)
+  state=$(network_height)
+  [[ -z "$state" ]] || other_nodes_ok "$state" "$port" || exit 1
+
+  info "New node code from the Demos team: ${running:0:7} -> ${target:0:7}"
+  git log --no-merges --format='    %s' "$running..$target" | head -n 15
+  echo
+  read -r -p "  Has the Demos team told validators to update? Update this node now? [y/N]: " answer </dev/tty || answer=""
+  [[ "$answer" == [yY]* ]] || { echo "  Nothing was changed."; exit 3; }
+
+  img=$(docker inspect -f '{{.Image}}' "demos-node_$port")
+  docker tag "$img" demos-node:before-update
+  head=$(git rev-parse HEAD)
+  git merge -q --ff-only "$target"
+  info "Building the new version (the node keeps running; this takes several minutes)"
+  if ! { ./run --docker --port "$port" build && ./run --docker --port "$port" config -q; }; then
+    git reset -q --keep "$head"
+    die "The new version didn't build. Your node still runs the old one; nothing else was changed."
+  fi
+  info "Restarting the node with the new version"
+  log="$HOME/demos-update-node.log"
+  # keeps going if your connection drops: a half-done restart would leave the node down
+  ( trap '' HUP INT; ./run --docker --port "$port" -d ) </dev/null >>"$log" 2>&1 \
+    || warn "The restart reported a problem (see $log)."
+
+  echo "  Waiting for it to come back (up to 15 minutes)..."
+  for (( i = 0; i < 90; i++ )); do
+    sleep 10
+    if [[ "$(docker inspect -f '{{.State.Running}}' "demos-node_$port" 2>/dev/null)" != true ]]; then
+      down=$((down + 1)); (( down < 3 )) || break
+      continue
+    fi
+    down=0
+    [[ "$(running_commit "$port")" == "$target" ]] && health_ready "$port" || continue
+    ever=1
+    state=$(brief_status)
+    if [[ "$before" != VALIDATING || "$state" == VALIDATING ]]; then
+      ok "Updated to ${target:0:7}. The node is ready${state:+ ($state)}."
+      return 0
+    fi
+  done
+  if (( ever == 0 && down >= 3 )); then
+    warn "The new version stopped before it was ready. Its last lines:"
+    docker logs --tail 25 "demos-node_$port" 2>&1 | sed 's/^/      /'
+    read -r -p "  Go back to the previous version? [y/N]: " answer </dev/tty || answer=""
+    if [[ "$answer" == [yY]* ]]; then
+      docker tag demos-node:before-update demos-node:local
+      git reset -q --keep "$head"
+      ./run --docker --port "$port" -d >>"$log" 2>&1 && ok "Back on ${running:0:7}. Check with:  demos-mainnet status" \
+        || warn "That didn't work either (see $log). Ask the Demos team."
+    fi
+  else
+    warn "It isn't fully back yet. Check with:  demos-mainnet status"
+  fi
+  warn "Don't update another server until this one is fine."
+  exit 1
+}
+if [[ "${1:-}" == update-node ]]; then
+  [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
+  for c in curl python3 docker git; do command -v "$c" >/dev/null || die "$c is missing"; done
+  update_node
+  exit 0
+fi
 if [[ "${1:-}" == stake ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl python3 docker; do command -v "$c" >/dev/null || die "$c is missing"; done
@@ -298,8 +420,7 @@ sign_page() {
          echo "  Then open  http://localhost:$port/staking  in your browser." ;;
     404) ok "This node already holds a validator seat, so there is nothing to sign." ;;
     403|503) warn "This node runs a version from before the signing page fix (or can't reach the gateway)."
-         echo "  Update it: stop the node (Ctrl+C in its byobu window), then run:"
-         echo "      cd ~/node && git pull --ff-only && ./run --docker --port $port build && ~/start-mainnet.sh -d" ;;
+         echo "  Update it with:  demos-mainnet update-node" ;;
     *) warn "The signing page didn't answer (code ${code:-none}). The node may still be starting." ;;
   esac
 }
@@ -338,7 +459,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;

@@ -248,17 +248,53 @@ EOF
 }
 
 # ------------------------------------------------------------------- 2. check a node for updates
+NODE_UPD='sudo /usr/local/sbin/demos-update --quiet; grep -q update-node /usr/local/bin/demos-mainnet || { echo "This server does not have the update command yet: update its helper tools first."; exit 42; }; demos-mainnet update-node'
+
+update_one_software() {  # update_one_software user ip ssh-port: exit status of the server's update
+  ssh -t -p "$3" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$1@$2" "$NODE_UPD"
+}
+
+update_node_software() {  # the Demos team's node code, one server at a time
+  local nodes="$1" name ip user port which="o"
+  echo "  This installs the Demos team's newest node code. Do it when the team says to."
+  if [[ -n "$nodes" ]]; then
+    echo "    a) Every node in your fleet, one at a time"
+    echo "    o) One node, by its IP"
+    read -rp "  Which? [o]: " which
+  fi
+  if [[ "${which:-o}" != [aA]* ]]; then
+    ask_server; ensure_key; ask_node_user
+    update_one_software "$LOGIN" "$IP" "$PORT" || warn "The update did not finish (see above)."
+    return 0
+  fi
+  while read -r name ip user port _np <&3; do
+    [[ -n "$name" ]] || continue
+    say "$name ($ip)"
+    if ! update_one_software "$user" "$ip" "$port"; then
+      warn "Stopped at $name, so the remaining nodes were not touched."
+      return 0
+    fi
+  done 3<<< "$nodes"
+  ok "Done"
+}
+
 check_updates() {
   [[ -z "$LOCAL" ]] || die "Update checks need the GitHub repository (this copy runs in --local mode)."
   local conf="$HOME/demos-fleet/fleet.conf" nodes=""
   [[ -f "$conf" ]] && nodes=$(fleet_nodes "$conf")
+  local which def=o
   if [[ -n "$nodes" ]]; then
-    echo "    a) All $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet"
-    echo "    o) One node, by its IP"
-    local which; read -rp "  Check which? [a]: " which
-    if [[ "${which:-a}" != [oO]* ]]; then check_fleet "$nodes"; return 0; fi
+    def=a
+    echo "    a) Helper tools on all $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet"
   fi
-  check_one_node
+  echo "    o) Helper tools on one node, by its IP"
+  echo "    n) Node software from the Demos team (one server at a time)"
+  read -rp "  Check which? [$def]: " which
+  case "${which:-$def}" in
+    [nN]*) update_node_software "$nodes" ;;
+    [aA]*) if [[ -n "$nodes" ]]; then check_fleet "$nodes"; else check_one_node; fi ;;
+    *) check_one_node ;;
+  esac
 }
 
 # Check every fleet node (no passwords: the nodes allow "demos-update --check" and "--quiet"),
@@ -753,7 +789,7 @@ while :; do
   echo
   echo "  What would you like to do?"
   echo "    1) Set up a node (a new VPS, or run the setup again on one)"
-  echo "    2) Check for updates (your whole fleet, or one node)"
+  echo "    2) Check for updates (helper tools, or the team's node software)"
   echo "    3) Reconnect to a setup that's running"
   echo "    4) Set up Telegram Monitoring"
   echo "    5) Add a VPS to my fleet"

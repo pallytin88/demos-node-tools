@@ -167,7 +167,16 @@ node_code_status() {
       echo "  Node code ($d): couldn't reach the node repository to check"
       continue
     fi
-    behind="$(runuser -u "$owner" -- git -C "$d" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo '?')"
+    # beta mainnet: compare with what the node is running, which can be older than the files
+    local from=HEAD port="" running=""
+    port="$(sed -n 's/^EXPOSED_URL=.*:\(5455[0-9]\)[^0-9]*$/\1/p' "$d/.env" 2>/dev/null | tail -n1)"
+    if [[ -n "$port" ]]; then
+      running="$(curl -s -m 8 -X POST "http://localhost:$port" -H 'Content-Type: application/json' \
+        -d '{"method":"nodeCall","params":[{"message":"getNetworkInfo","data":{},"muid":"u"}]}' 2>/dev/null \
+        | grep -oE '"commit":"[0-9a-f]{40}"' | head -n1 | cut -d'"' -f4)" || true
+      [[ -n "$running" ]] && from="$running"
+    fi
+    behind="$(runuser -u "$owner" -- git -C "$d" rev-list --count "$from..@{u}" 2>/dev/null || echo '?')"
     if [[ "$behind" == 0 ]]; then
       echo "  Node code ($d, branch ${branch:-?}): up to date"
     elif [[ "$behind" == "?" ]]; then
@@ -175,8 +184,11 @@ node_code_status() {
     else
       echo "  Node code ($d, branch ${branch:-?}): $behind new commit(s) from the Demos team"
       echo "    $(runuser -u "$owner" -- git -C "$d" log -1 --format='newest: %s (%cs)' '@{u}' 2>/dev/null)"
-      echo "    To get them: stop the node (Ctrl+C in byobu) and start it again with ~/start-node.sh;"
-      echo "    on testnet ./run pulls new code at start. On beta mainnet, follow the Demos team's update notes."
+      if [[ -n "$port" ]]; then
+        echo "    When the team says to update: launcher option 2, then 'Node software'."
+      else
+        echo "    To get them: stop the node (Ctrl+C in byobu) and start it again with ~/start-node.sh"
+      fi
     fi
   done
   return 0
