@@ -11,6 +11,7 @@
 #   demos-mainnet update-node             node update: the Demos team's newest code (asks for password)
 #   demos-mainnet shutdown                node-shutdown: stop the node (asks for password)
 #   demos-mainnet startup                 node-startup: start a stopped node (asks for password)
+#   demos-mainnet commands                the most useful commands, to copy
 #   demos-switch rollback                 undo (back to the version and settings from before)
 #
 # Run it as the node user (not root), with the node stopped. Beta mainnet runs the node in
@@ -383,6 +384,33 @@ startup_node() {
   warn "It isn't ready yet. Check in a few minutes with:  demos-mainnet status"
   exit 1
 }
+if [[ "${1:-}" == commands ]]; then
+cat <<'CMDS'
+Log in to your server first:   ssh USER@SERVER-IP   (USER is your node user)
+
+CHECK THE NODE
+  demos-mainnet status           synced, ready, validating
+  demos-monitor --status         full report (needs Telegram Monitoring)
+  docker logs -f --tail 100 demos-node_54550
+                                 live log; Ctrl+C closes only this view
+
+START AND STOP (asks for your password)
+  demos-mainnet startup          start a stopped node
+  demos-mainnet shutdown         shut it down
+
+UPDATES
+  demos-mainnet update-node      the Demos team's node update
+  sudo demos-update              update these helper tools
+
+OTHER
+  demos-mainnet stake            stake your Node NFT
+  sudo demos-autostart status    start-after-reboot: status, on or off
+  byobu                          open byobu; F2 new tab, F6 leave it
+                                 (Ctrl+C on a node started there STOPS it)
+  /status                        send this to your Telegram bot
+CMDS
+  exit 0
+fi
 if [[ "${1:-}" == startup ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
   for c in curl docker; do command -v "$c" >/dev/null || die "$c is missing"; done
@@ -460,7 +488,7 @@ fi
 CHECK_ONLY="no"; CONF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --check) CHECK_ONLY="yes" ;;
     -*) die "Unknown option $1 (see demos-mainnet --help)" ;;
     *) [[ -z "$CONF" ]] || die "Give only one settings file"; CONF="$1" ;;

@@ -311,6 +311,35 @@ node_power() {  # start or shut down the node on one server, never several at on
     || warn "Not done, or it could not be confirmed (see above)."
 }
 
+command_list() {  # the same list as: demos-mainnet commands
+  say "Useful commands"
+cat <<'CMDS'
+Log in to your server first:   ssh USER@SERVER-IP   (USER is your node user)
+
+CHECK THE NODE
+  demos-mainnet status           synced, ready, validating
+  demos-monitor --status         full report (needs Telegram Monitoring)
+  docker logs -f --tail 100 demos-node_54550
+                                 live log; Ctrl+C closes only this view
+
+START AND STOP (asks for your password)
+  demos-mainnet startup          start a stopped node
+  demos-mainnet shutdown         shut it down
+
+UPDATES
+  demos-mainnet update-node      the Demos team's node update
+  sudo demos-update              update these helper tools
+
+OTHER
+  demos-mainnet stake            stake your Node NFT
+  sudo demos-autostart status    start-after-reboot: status, on or off
+  byobu                          open byobu; F2 new tab, F6 leave it
+                                 (Ctrl+C on a node started there STOPS it)
+  /status                        send this to your Telegram bot
+CMDS
+  read -rp "  Press Enter to go back to the menu: " _
+}
+
 check_updates() {
   [[ -z "$LOCAL" ]] || die "Update checks need the GitHub repository (this copy runs in --local mode)."
   local conf="$HOME/demos-fleet/fleet.conf" nodes=""
@@ -838,8 +867,9 @@ while :; do
   echo "   10) Back up your node key and SSH key"
   echo "   11) Restore from a backup (node identity, or SSH key)"
   echo "   12) Shut down or restart a node (asks for its password)"
+  echo "   13) Command list (what to type on your server)"
   echo "    q) Quit"
-  read -rp "  Choose 1-12 or q: " CHOICE
+  read -rp "  Choose 1-13 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -858,7 +888,8 @@ while :; do
     10) backup_keys ;;
     11) restore_menu ;;
     12) node_power ;;
+    13) command_list ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 12, or q." ;;
+    *) warn "Type a number from 1 to 13, or q." ;;
   esac
 done

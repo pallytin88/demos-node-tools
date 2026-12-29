@@ -59,9 +59,10 @@ echo     9^) Node dashboard ^(live web page of your fleet, on this computer^)
 echo    10^) Back up your node key and SSH key
 echo    11^) Restore from a backup ^(node identity, or SSH key^)
 echo    12^) Shut down or restart a node ^(asks for its password^)
+echo    13^) Command list ^(what to type on your server^)
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-12 or q: "
+set /p "CHOICE=  Choose 1-13 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -74,8 +75,9 @@ if "%CHOICE%"=="9" goto :dashboard
 if "%CHOICE%"=="10" goto :backupkeys
 if "%CHOICE%"=="11" goto :restore
 if "%CHOICE%"=="12" goto :nodepower
+if "%CHOICE%"=="13" goto :cmdlist
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 12, or q.
+echo   Type a number from 1 to 13, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -306,6 +308,36 @@ echo   %1: it asks for this server's node user password.
 ssh -t -p %4 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 %3@%2 "%NODEPWR%"
 if errorlevel 1 echo   ! Not done, or it could not be confirmed ^(see above^).
 exit /b 0
+
+:cmdlist
+rem the same list as: demos-mainnet commands
+echo.
+echo Log in to your server first:   ssh USER@SERVER-IP   ^(USER is your node user^)
+echo.
+echo CHECK THE NODE
+echo   demos-mainnet status           synced, ready, validating
+echo   demos-monitor --status         full report ^(needs Telegram Monitoring^)
+echo   docker logs -f --tail 100 demos-node_54550
+echo                                  live log; Ctrl+C closes only this view
+echo.
+echo START AND STOP ^(asks for your password^)
+echo   demos-mainnet startup          start a stopped node
+echo   demos-mainnet shutdown         shut it down
+echo.
+echo UPDATES
+echo   demos-mainnet update-node      the Demos team's node update
+echo   sudo demos-update              update these helper tools
+echo.
+echo OTHER
+echo   demos-mainnet stake            stake your Node NFT
+echo   sudo demos-autostart status    start-after-reboot: status, on or off
+echo   byobu                          open byobu; F2 new tab, F6 leave it
+echo                                  ^(Ctrl+C on a node started there STOPS it^)
+echo   /status                        send this to your Telegram bot
+echo.
+set "BACK="
+set /p "BACK=  Press Enter to go back to the menu: "
+goto :menu
 
 :checkone
 call :askserver || goto :menu
