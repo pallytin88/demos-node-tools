@@ -2135,8 +2135,8 @@ and delete it once the new node has run well for a while.
          Not in that window?  cd ~/node && ./run --docker --port $NODE_PORT down
       3. Start it again:  ~/start-mainnet.sh
       4. Press F6 to leave it running, then check:  demos-mainnet status
-  After a server reboot it should come back by itself; if the status says it isn't
-  running, do steps 1, 3 and 4.
+  After a server reboot the node does NOT start by itself (the Demos team's Docker
+  settings leave it stopped): do steps 1, 3 and 4.
 
   Undo: stop it, run  demos-switch rollback , then start testnet with ~/start-node.sh
 EOF
@@ -2401,6 +2401,10 @@ def alert_key(problem):
     return re.sub(r"\d+(?= min\b)|\d+(?= blocks\b)|\(\d+ vs \d+\)|(?<=stuck at )\d+", "#", problem)
 
 
+def address_line(state):
+    return f"Node address: {state['address']}" if state.get("address") else ""
+
+
 def check(cfg, state, now):
     """Returns (problems, summary_lines) and updates state in place."""
     problems, summary = [], []
@@ -2408,12 +2412,18 @@ def check(cfg, state, now):
     try:
         info = node_info(cfg["NODE_URL"])
     except (urllib.error.URLError, OSError, ValueError) as err:
-        return [f"Node not responding at {url} ({err})"], [f"Node: DOWN ({err})"]
+        down = [f"Node: DOWN ({err})", address_line(state)]
+        return [f"Node not responding at {url} ({err})"], [s for s in down if s]
 
+    me = info.get("identity")
+    if isinstance(me, str) and me.startswith("0x"):
+        state["address"] = me   # remembered, so messages can still name the node while it's down
     block, ready = own_block(info)
     peers = peer_blocks(info)
     conn = info.get("connectionString", "")
     summary.append(f"Version: {info.get('version', '?')}")
+    if address_line(state):
+        summary.append(address_line(state))
     summary.append(f"URL: {conn}")
     summary.append(f"Block: {block}")
     summary.append(f"Peers: {len(peers)}")
@@ -2719,8 +2729,14 @@ def main():
     if "--test" in args:
         if not cfg["TELEGRAM_BOT_TOKEN"] or not cfg["TELEGRAM_CHAT_ID"]:
             sys.exit(f"Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in {CONFIG_FILE} first.")
-        line = seat_line(cfg, *seat_info(cfg, load_state(cfg["STATE_FILE"])))
+        state = load_state(cfg["STATE_FILE"])
+        line = seat_line(cfg, *seat_info(cfg, state))
+        try:
+            state["address"] = node_info(cfg["NODE_URL"])["identity"]
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError):
+            pass
         ok = send_telegram(cfg, f"✅ demos-monitor test from {name}: Telegram alerts work."
+                                + (f"\n{address_line(state)}" if address_line(state) else "")
                                 + (f"\n{line}" if line else "")
                                 + "\nSend /status here any time for the latest status.")
         sys.exit(0 if ok else 1)
@@ -2775,14 +2791,14 @@ def main():
         state["last_alert"] = now
 
     news = seat_change(state, word, mint, name)
-    if news is None or send_telegram(cfg, news):
+    if news is None or send_telegram(cfg, f"{news}\n{address_line(state)}".strip()):
         if word is not None:
             state["seat"] = word
 
     if ready_to_stake(cfg, state):
         state["ready_sent"] = send_telegram(
             cfg, f"🟢 Demos node {name} is synced on beta mainnet and ready to stake.\n"
-                 "To take a seat, run on the server:  demos-mainnet stake")
+                 "To take a seat, run on the server:  demos-mainnet stake\n" + address_line(state))
 
     state["problems"] = problems
     save_state(cfg["STATE_FILE"], state)
