@@ -256,7 +256,7 @@ update_one_software() {  # update_one_software user ip ssh-port: exit status of 
 
 update_node_software() {  # the Demos team's node code, one server at a time
   local nodes="$1" name ip user port which="o"
-  echo "  This installs the Demos team's newest node code. Do it when the team says to."
+  echo "  Node update: the Demos team's newest code. Do it when the team says to. Each server asks for its password."
   if [[ -n "$nodes" ]]; then
     echo "    a) Every node in your fleet, one at a time"
     echo "    o) One node, by its IP"
@@ -285,10 +285,10 @@ check_updates() {
   local which def=o
   if [[ -n "$nodes" ]]; then
     def=a
-    echo "    a) Helper tools on all $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet"
+    echo "    a) Tool updates: all $(printf '%s\n' "$nodes" | wc -l | xargs) node(s) in your fleet"
   fi
-  echo "    o) Helper tools on one node, by its IP"
-  echo "    n) Node software from the Demos team (one server at a time)"
+  echo "    o) Tool updates: one node, by its IP"
+  echo "    n) Node update from the Demos team (one server at a time, asks for its password)"
   read -rp "  Check which? [$def]: " which
   case "${which:-$def}" in
     [nN]*) update_node_software "$nodes" ;;
@@ -789,7 +789,7 @@ while :; do
   echo
   echo "  What would you like to do?"
   echo "    1) Set up a node (a new VPS, or run the setup again on one)"
-  echo "    2) Check for updates (helper tools, or the team's node software)"
+  echo "    2) Check for updates (tool updates, or a node update from the Demos team)"
   echo "    3) Reconnect to a setup that's running"
   echo "    4) Set up Telegram Monitoring"
   echo "    5) Add a VPS to my fleet"
