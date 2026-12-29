@@ -672,8 +672,10 @@ def web_snapshot(args, seats):
         mainnet = port == 54550
         row = {"name": n["name"], "ip": n["ip"], "network": "Beta mainnet" if mainnet else "Testnet",
                "state": "DOWN", "block": None, "behind": None, "peers": None, "ready": None,
-               "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
+               "address": "", "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
         address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
+        if isinstance(address, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", address):
+            row["address"] = address
         if not info:
             row["problems"].append(f"Not responding ({s})")
         else:
@@ -712,6 +714,7 @@ h1{margin:0;font-size:22px;display:inline}#ren{margin-left:10px;font:inherit;fon
 .head{display:flex;justify-content:space-between;font-weight:700;font-size:17px}
 .sub{color:var(--dim);margin-bottom:10px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.label{color:var(--dim);margin-top:10px}.addr{display:block;width:100%;padding:0;border:0;background:none;color:inherit;text-align:left;font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;cursor:pointer}
 .problem{margin-top:10px;font-weight:600}.stale{opacity:.45}
 </style></head><body>
 <h1 id="name">My Demos nodes</h1><button id="ren" type="button">Rename</button><div id="sum">Checking...</div><div id="note"></div><div id="grid"></div>
@@ -727,6 +730,10 @@ function card(n){
   if(n.nft)rows.push(["NFT",n.nft]);
   for(const [k,v] of rows)d.append(el("dt","",k),el("dd","",show(v)));
   c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip+(n.via?" \u00b7 read over "+n.via:"")),d);
+  if(n.address){
+    const a=el("button","addr",n.address);a.type="button";a.title="Click to copy";
+    a.onclick=()=>navigator.clipboard.writeText(n.address).then(()=>{a.textContent="Copied"});
+    c.append(el("div","label","Node address (click to copy)"),a)}
   if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
   return c}
 function title(name){document.getElementById("name").textContent=name;document.title=name}
