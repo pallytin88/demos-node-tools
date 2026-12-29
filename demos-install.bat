@@ -58,7 +58,7 @@ if not "%MAINNET_OPEN%"=="yes" if not defined ESC echo     8^) Move to Beta Main
 echo     9^) Node dashboard ^(live web page of your fleet, on this computer^)
 echo    10^) Back up your node key and SSH key
 echo    11^) Restore from a backup ^(node identity, or SSH key^)
-echo    12^) Shut down a node ^(asks for its password^)
+echo    12^) Shut down or restart a node ^(asks for its password^)
 echo     q^) Quit
 set "CHOICE="
 set /p "CHOICE=  Choose 1-12 or q: "
@@ -73,7 +73,7 @@ if "%CHOICE%"=="8" goto :mainnet
 if "%CHOICE%"=="9" goto :dashboard
 if "%CHOICE%"=="10" goto :backupkeys
 if "%CHOICE%"=="11" goto :restore
-if "%CHOICE%"=="12" goto :shutdownnode
+if "%CHOICE%"=="12" goto :nodepower
 if /i "%CHOICE%"=="q" goto :end
 echo   Type a number from 1 to 12, or q.
 goto :menu
@@ -254,15 +254,58 @@ echo     If the connection dropped, the update may still be running there: check
 set "STOPPED=1"
 exit /b 0
 
-:shutdownnode
-echo   Shuts down the node on one server. It asks for that server's password.
+:nodepower
+echo     1^) Start node
+echo     2^) Shut down node
+set "ACT="
+set /p "ACT=  Choose 1 or 2 (Enter to go back): "
+set "PWRCMD="
+if "%ACT%"=="1" set "PWRCMD=startup"
+if "%ACT%"=="2" set "PWRCMD=shutdown"
+if not defined PWRCMD goto :menu
+set "NODEPWR=sudo /usr/local/sbin/demos-update --quiet; grep -q node-startup /usr/local/bin/demos-mainnet || { echo Update the helper tools on this server first, option 2.; exit 42; }; demos-mainnet %PWRCMD%"
+for /f "delims==" %%v in ('set PWR_ 2^>nul') do set "%%v="
+set "PWRN=0"
+set "FCONF=%USERPROFILE%\demos-fleet\fleet.conf"
+if not exist "%FCONF%" goto :powerip
+set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
+type nul > "%LISTFILE%"
+set "FLEETACTION=fleetlist"
+call :fleetparse
+set "FLEETACTION="
+echo   Which node?
+for /f "usebackq tokens=1-4" %%a in ("%LISTFILE%") do call :powerlist %%a %%b %%c %%d
+echo     o^) Another server, by its IP
+set "PICK="
+set /p "PICK=  Choose (Enter to go back): "
+if not defined PICK goto :menu
+if /i "%PICK%"=="o" goto :powerip
+set "SEL="
+call set "SEL=%%PWR_%PICK%%%"
+if not defined SEL goto :menu
+call :ensurekey
+for /f "tokens=1-4" %%a in ("%SEL%") do call :powerrun %%a %%b %%c %%d
+goto :menu
+:powerip
 call :askserver || goto :menu
 call :ensurekey
 call :asknodeuser || goto :menu
-set "NODESTOP=sudo /usr/local/sbin/demos-update --quiet; grep -q node-shutdown /usr/local/bin/demos-mainnet || { echo Update the helper tools on this server first, option 2.; exit 42; }; demos-mainnet shutdown"
-ssh -t -o ServerAliveInterval=30 %OPTS% %LOGIN%@%IP% "%NODESTOP%"
-if errorlevel 1 echo   ! The node was not shut down, or it could not be confirmed ^(see above^).
+echo   It asks for this server's node user password.
+ssh -t -o ServerAliveInterval=30 %OPTS% %LOGIN%@%IP% "%NODEPWR%"
+if errorlevel 1 echo   ! Not done, or it could not be confirmed ^(see above^).
 goto :menu
+
+:powerlist
+set /a PWRN+=1
+set "PWR_%PWRN%=%1 %2 %3 %4"
+echo     %PWRN%^) %1 ^(%2^)
+exit /b 0
+
+:powerrun
+echo   %1: it asks for this server's node user password.
+ssh -t -p %4 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 %3@%2 "%NODEPWR%"
+if errorlevel 1 echo   ! Not done, or it could not be confirmed ^(see above^).
+exit /b 0
 
 :checkone
 call :askserver || goto :menu

@@ -279,12 +279,36 @@ update_node_software() {  # the Demos team's node code, one server at a time
   ok "Done"
 }
 
-shutdown_node() {  # one server at a time, on purpose
-  echo "  Shuts down the node on one server. It asks for that server's password."
-  ask_server; ensure_key; ask_node_user
-  ssh -t -p "$PORT" -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$LOGIN@$IP" \
-    'sudo /usr/local/sbin/demos-update --quiet; grep -q node-shutdown /usr/local/bin/demos-mainnet || { echo "Update this server'"'"'s helper tools first (option 2)."; exit 42; }; demos-mainnet shutdown' \
-    || warn "The node was not shut down, or it could not be confirmed (see above)."
+node_power() {  # start or shut down the node on one server, never several at once
+  local act cmd nodes="" pick name ip user port _np conf="$HOME/demos-fleet/fleet.conf"
+  echo "    1) Start node"
+  echo "    2) Shut down node"
+  read -rp "  Choose 1 or 2 (Enter to go back): " act
+  case "$act" in
+    1) cmd=startup ;;
+    2) cmd=shutdown ;;
+    *) return 0 ;;
+  esac
+  [[ -f "$conf" ]] && nodes=$(fleet_nodes "$conf")
+  pick=o
+  if [[ -n "$nodes" ]]; then
+    echo "  Which node?"
+    awk '{printf "    %d) %s (%s)\n", NR, $1, $2}' <<< "$nodes"
+    echo "    o) Another server, by its IP"
+    read -rp "  Choose (Enter to go back): " pick
+  fi
+  if [[ "$pick" == [oO] ]]; then
+    ask_server; ensure_key; ask_node_user
+    ip=$IP; user=$LOGIN; port=$PORT
+  elif [[ "$pick" =~ ^[0-9]+$ ]] && read -r name ip user port _np <<< "$(awk -v n="$pick" 'NR==n' <<< "$nodes")" && [[ -n "$port" ]]; then
+    ensure_key
+  else
+    return 0
+  fi
+  echo "  It asks for this server's node user password."
+  ssh -t -p "$port" -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 "$user@$ip" \
+    "sudo /usr/local/sbin/demos-update --quiet; grep -q node-startup /usr/local/bin/demos-mainnet || { echo \"Update this server's helper tools first (option 2).\"; exit 42; }; demos-mainnet $cmd" \
+    || warn "Not done, or it could not be confirmed (see above)."
 }
 
 check_updates() {
@@ -813,7 +837,7 @@ while :; do
   echo "    9) Node dashboard (live web page of your fleet, on this computer)"
   echo "   10) Back up your node key and SSH key"
   echo "   11) Restore from a backup (node identity, or SSH key)"
-  echo "   12) Shut down a node (asks for its password)"
+  echo "   12) Shut down or restart a node (asks for its password)"
   echo "    q) Quit"
   read -rp "  Choose 1-12 or q: " CHOICE
   case "$CHOICE" in
@@ -833,7 +857,7 @@ while :; do
     9) dashboard ;;
     10) backup_keys ;;
     11) restore_menu ;;
-    12) shutdown_node ;;
+    12) node_power ;;
     q|Q) exit 0 ;;
     *) warn "Type a number from 1 to 12, or q." ;;
   esac

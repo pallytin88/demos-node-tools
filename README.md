@@ -21,7 +21,7 @@ Double-click the app on **your own computer**. Each time it starts, it downloads
 | 9. Node dashboard | A live web page on your own computer showing every node in your fleet: online or down, block height, peers, readiness and NFT staking. Needs Python 3.8+. Read-only, and only your computer can open it |
 | 10. Back up your node key and SSH key | Saves to `demos-backups` in your home folder: the node key (encrypted on the server with your passphrase), your SSH key, your fleet list and restore instructions |
 | 11. Restore from a backup | **Node identity:** puts a key from a backup onto a server whose node is stopped, and keeps the key it replaces. **SSH key:** puts the backup's SSH key (and fleet list) back on your computer |
-| 12. Shut down a node | Stops the node on one beta mainnet server, after a yes and the node user's password. It stays stopped until you start it with `~/start-mainnet.sh -d` (on the server: `demos-mainnet shutdown`) |
+| 12. Shut down or restart a node | Choose start or shut down, then the node. Each asks for a yes and the node user's password, one server at a time (on the server: `demos-mainnet startup` and `demos-mainnet shutdown`) |
 
 **Your fleet updates itself.** When the app starts and this repository has a newer version than a fleet node has, it updates that node straight away and lists the result. Nodes allow this one command without a password (`demos-update` sets up a sudo rule for exactly `demos-update --quiet` and `--check`), so nothing is asked. A node that's offline is tried again the next time you open the app.
 
