@@ -250,12 +250,33 @@ stake_steps() {  # stake_steps PORT MINT: show the signing page, take the pasted
   warn "Staking makes this a live validator. Keep this server online: an offline one can stall the network."
   read -r -p "  Type STAKE to continue: " yes </dev/tty || return 0
   [[ "$yes" == STAKE ]] || { echo "  Stopped. Nothing was staked."; return 0; }
-  docker exec "demos-node_$port" bun run validator:stake --nft-proof "$sig" --rpc "$GATEWAY" \
-    || warn "The stake command reported a problem (see above)."
-  echo "  Checking the seat..."
-  sleep 10
-  show_status
-  echo "  If it doesn't say Validating yet, wait a minute and run  demos-mainnet status  before retrying."
+  if docker exec "demos-node_$port" bun run validator:stake --nft-proof "$sig" --rpc "$GATEWAY"; then
+    confirm_seat "$port"
+  else
+    warn "The stake command reported a problem (see above)."
+    sleep 10
+    show_status
+    echo "  If a Tx Hash is shown above, the stake was sent: don't stake again. Wait a few minutes and run  demos-mainnet status"
+  fi
+}
+confirm_seat() {  # confirm_seat PORT: wait for the seat to appear on the network
+  local address seat="" i
+  address=$(curl -s -m 8 "http://localhost:$1/publickey" 2>/dev/null | tr -d '"[:space:]' || true)
+  # The team's stake command waits 20s, about one block, so its "timed out" can come before the stake lands
+  echo "  Waiting for the seat to appear (up to 2 minutes). A \"timed out\" message above doesn't mean it failed."
+  if [[ "$address" =~ ^0x[0-9a-fA-F]{64}$ ]]; then
+    for i in {1..12}; do
+      seat=$(seat_status "$address")
+      [[ "$seat" == active ]] && break
+      sleep 10
+    done
+  fi
+  if [[ "$seat" == active ]]; then
+    ok "Stake confirmed: this node is validating. Nothing more to do."
+  else
+    warn "The seat isn't showing yet. Don't stake again yet: wait a few minutes, then run  demos-mainnet status"
+    echo "  (Only if it said \"reported failed on-chain\" above did the stake not go through.)"
+  fi
 }
 if [[ "${1:-}" == stake ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
