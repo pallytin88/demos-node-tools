@@ -1635,31 +1635,12 @@ confirm_seat() {  # confirm_seat PORT: wait for the seat to appear on the networ
   fi
 }
 # ----------------------------------------------------------------------------- update-node
-# Installs the team's newest mainbeta code. The node keeps running while the new image builds and is
-# then recreated. Anything that needs more than that (database, genesis) is refused.
+# The team-update: after our checks and the password, the Demos team's own `./run update` builds,
+# waits for a safe moment, restarts, checks that the node signs blocks and goes back if it doesn't.
 running_commit() {  # running_commit PORT: the commit the running node was built from, or nothing
   rpc_call "http://localhost:$1" getNetworkInfo | python3 -c 'import json,re,sys
 c=str(json.load(sys.stdin)["response"]["nodeVersion"]["commit"])
 if re.fullmatch("[0-9a-f]{40}", c): print(c)' 2>/dev/null || true
-}
-health_ready() {  # health_ready PORT: true when the node says it is ready
-  curl -s -m 8 "http://localhost:$1/health" 2>/dev/null \
-    | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("ready") is True else 1)' 2>/dev/null
-}
-other_nodes_ok() {  # other_nodes_ok NET PORT: your other linked nodes must be up before this one restarts
-  local refs url h
-  refs=$(sed -n 's/^REFERENCE_URLS=//p' "$HOME/.demos-monitor.env" 2>/dev/null | tail -n1 | tr -d "\"'\r" | tr ',' ' ')
-  for url in $refs; do
-    [[ "$url" == *:5455* ]] || continue
-    url="${url%/}"
-    h=$(height_of "$url")
-    if [[ -z "$h" ]] || (( $1 - h > 5 )) || ! curl -s -m 8 "$url/health" 2>/dev/null | grep -q '"ready":true'; then
-      warn "Your other node at $url isn't up and level. Wait for it before updating this one."
-      echo "  (No longer yours? Remove it from REFERENCE_URLS in ~/.demos-monitor.env.)"
-      return 1
-    fi
-  done
-  return 0
 }
 compose_data_part() {  # compose_data_part COMMIT: the database service and the volumes of the Docker settings
   git show "$1:docker-compose.yml" | awk '
@@ -1669,7 +1650,7 @@ compose_data_part() {  # compose_data_part COMMIT: the database service and the 
     (top == "volumes:") || (top == "services:" && svc == "postgres:")'
 }
 update_node() {
-  local port running target head before state img log free i ever=0 down=0 answer
+  local port running target answer
   [[ -d "$NODE_DIR/.git" && -f "$NODE_DIR/.env" ]] || die "No node at $NODE_DIR."
   port=$(sed -n 's/^EXPOSED_URL=.*:\([0-9]*\)[^0-9]*$/\1/p' "$NODE_DIR/.env" | tail -n1)
   [[ "$port" == 5455* ]] || die "This is for beta mainnet nodes."
@@ -1679,6 +1660,8 @@ update_node() {
   if grep -qE '^IMAGE_(NAME|TAG)=.' .env; then die "This node runs a released image: follow the Demos team's steps for it."; fi
   [[ "$(git branch --show-current)" == mainbeta ]] || die "This only handles nodes that follow the mainbeta branch."
   [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "Files in ~/node were changed by hand (see: git -C ~/node status). Nothing was updated."
+  flock -n "$NODE_DIR/run" true || die "Another update is already running on this server. Let it finish."
+  [[ "$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)" == origin/mainbeta ]] || die "This node's branch doesn't follow origin/mainbeta."
   running=$(running_commit "$port")
   [[ -n "$running" ]] || die "Couldn't read which version the node is running. Try again in a few minutes."
   git fetch -q origin mainbeta || die "Couldn't reach the node repository."
@@ -1690,12 +1673,6 @@ update_node() {
      || [[ "$(compose_data_part "$running")" != "$(compose_data_part "$target")" ]]; then
     die "This update changes the database or network files, so it needs extra steps. Follow the Demos team's notes. Nothing was changed."
   fi
-  free=$(df --output=avail -BG "$(docker info -f '{{.DockerRootDir}}')" 2>/dev/null | tail -n1 | tr -dc '0-9')
-  [[ -z "$free" ]] || (( free >= 10 )) || die "Only ${free} GB of disk is free; the build needs room. Free some first (docker builder prune)."
-  before=$(brief_status)
-  state=$(network_height)
-  [[ -z "$state" ]] || other_nodes_ok "$state" "$port" || exit 1
-
   info "Node Update (from DEMOS Team): ${running:0:7} -> ${target:0:7}"
   git log --no-merges --format='    %s' "$running..$target" | head -n 15
   echo
@@ -1705,52 +1682,11 @@ update_node() {
   echo "  To go ahead, enter the password of $(id -un), this server's node user (nothing shows as you type)."
   su "$(id -un)" -c true </dev/tty || { warn "That password wasn't accepted. Nothing was changed."; exit 3; }
 
-  img=$(docker inspect -f '{{.Image}}' "demos-node_$port")
-  docker tag "$img" demos-node:before-update
-  head=$(git rev-parse HEAD)
   git merge -q --ff-only "$target"
-  info "Building the new version (the node keeps running; this takes several minutes)"
-  if ! { ./run --docker --port "$port" build && ./run --docker --port "$port" config -q; }; then
-    git reset -q --keep "$head"
-    die "The new version didn't build. Your node still runs the old one; nothing else was changed."
-  fi
-  info "Restarting the node with the new version"
-  log="$HOME/demos-update-node.log"
-  # keeps going if your connection drops: a half-done restart would leave the node down
-  ( trap '' HUP INT; ./run --docker --port "$port" -d ) </dev/null >>"$log" 2>&1 \
-    || warn "The restart reported a problem (see $log)."
-
-  echo "  Waiting for it to come back (up to 15 minutes)..."
-  for (( i = 0; i < 90; i++ )); do
-    sleep 10
-    if [[ "$(docker inspect -f '{{.State.Running}}' "demos-node_$port" 2>/dev/null)" != true ]]; then
-      down=$((down + 1)); (( down < 3 )) || break
-      continue
-    fi
-    down=0
-    [[ "$(running_commit "$port")" == "$target" ]] && health_ready "$port" || continue
-    ever=1
-    state=$(brief_status)
-    if [[ "$before" != VALIDATING || "$state" == VALIDATING ]]; then
-      ok "Updated to ${target:0:7}. The node is ready${state:+ ($state)}."
-      return 0
-    fi
-  done
-  if (( ever == 0 && down >= 3 )); then
-    warn "The new version stopped before it was ready. Its last lines:"
-    docker logs --tail 25 "demos-node_$port" 2>&1 | sed 's/^/      /'
-    read -r -p "  Go back to the previous version? [y/N]: " answer </dev/tty || answer=""
-    if [[ "$answer" == [yY]* ]]; then
-      docker tag demos-node:before-update demos-node:local
-      git reset -q --keep "$head"
-      ./run --docker --port "$port" -d >>"$log" 2>&1 && ok "Back on ${running:0:7}. Check with:  demos-mainnet status" \
-        || warn "That didn't work either (see $log). Ask the Demos team."
-    fi
-  else
-    warn "It isn't fully back yet. Check with:  demos-mainnet status"
-  fi
-  warn "Don't update another server until this one is fine."
-  exit 1
+  [[ -x scripts/update-node ]] || die "The team's update script isn't in this version. Nothing was restarted; ask the Demos team."
+  info "Running the Demos team's update: ./run update --port $port"
+  echo "  It can take an hour: the build, then a wait for a safe moment. The node keeps running until then."
+  exec ./run update --port "$port"
 }
 if [[ "${1:-}" == update-node ]]; then
   [[ $EUID -eq 0 ]] && die "Run this as the node user, not root."
