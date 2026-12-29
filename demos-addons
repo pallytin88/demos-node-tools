@@ -1170,8 +1170,10 @@ restore() {
     ok "This server already has that key. Nothing to change."; return 0
   fi
   warn "Two nodes running the same key get penalised or refused by the network."
+  echo "  On the old server, run  sudo demos-autostart off  first, so a reboot can't start it again."
   yes_no "Is every OTHER server that ran this key stopped for good? [y/N]:" n || die "Stop the other node first, then restore. Nothing was changed."
 
+  rm -f /var/lib/demos-autostart/demos-node_*.json   # start on boot must not act on the old key's record
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"; saved="$USER_HOME/identity-before-restore-$stamp"
   mkdir -m 700 "$saved"
   for f in "$NODE_DIR/$idfile" "$NODE_DIR/$idfile".*; do [[ ! -e "$f" ]] || mv "$f" "$saved"/; done

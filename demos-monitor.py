@@ -576,7 +576,9 @@ def main():
         text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in problems)
         text += "\n\n" + "\n".join(summary)
         if ":5455" in cfg["NODE_URL"] and any(s.startswith("Node: DOWN") for s in summary):
-            text += ("\n\nMainnet nodes don't restart by themselves. On the server run:  ~/start-mainnet.sh -d"
+            text += ("\n\nA stopped node doesn't restart by itself, and rebooting won't start it. "
+                     "If the server just rebooted, wait 5 minutes first. Otherwise run:  ~/start-mainnet.sh -d"
+                     "\n(Not if a message said this key is listed on another server.)"
                      "\nIf it holds a validator seat, do it soon: an offline validator can stall the network.")
         if send_telegram(cfg, text):
             state["last_alert"] = now
