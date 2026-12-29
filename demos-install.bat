@@ -763,7 +763,8 @@ curl -fsSL --max-time 10 -o "%TEMP%\demos-sums.txt" %RAW%/SHA256SUMS >nul 2>nul 
 set "SERIAL="
 for /f "tokens=3" %%s in ('findstr /b /c:"# serial " "%TEMP%\demos-sums.txt"') do set "SERIAL=%%s"
 if not defined SERIAL exit /b 0
-set "MARKS=%USERPROFILE%\demos-fleet\.rollout"
+rem its own name: demos-install.sh keeps a FILE called .rollout here
+set "MARKS=%USERPROFILE%\demos-fleet\.rollout-win"
 if not exist "%MARKS%\" mkdir "%MARKS%"
 set "LISTFILE=%TEMP%\demos-fleet-nodes.txt"
 type nul > "%LISTFILE%"
