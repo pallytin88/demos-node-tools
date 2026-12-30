@@ -567,7 +567,9 @@ echo.
 echo ==^> Linking your fleet nodes to each other
 set "NOTLINKED="
 set "NOALERT="
+set "AFTER="
 for /f "usebackq tokens=1-5" %%a in ("%LISTFILE%") do call :linkone %%a %%b %%c %%d %%e
+if defined AFTER echo   If one goes down you get one message about it, not one from every node.
 if defined NOTLINKED echo   Not linked:%NOTLINKED%
 if defined NOALERT echo   No Telegram monitoring yet on:%NOALERT% ^(set it up with option 4 to include them^).
 exit /b 0
@@ -580,15 +582,21 @@ exit /b 0
 rem %1 name  %2 ip  %3 user  %4 ssh port  %5 node port: point this node at all the others
 set "URLS="
 for /f "usebackq tokens=1-5" %%a in ("%LISTFILE%") do if not "%%a"=="%~1" call :addurl %%b %%e
-ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %~3@%~2 "U=%URLS%; set -f; F=$HOME/.demos-monitor.env; [ -f $F ] || exit 20; if grep -q ^REFERENCE_URLS= $F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=$U# $F; else echo REFERENCE_URLS=$U >> $F; fi"
+ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %~3@%~2 "U=%URLS%; A=%AFTER%; set -f; F=$HOME/.demos-monitor.env; [ -f $F ] || exit 20; if grep -q ^REFERENCE_URLS= $F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=$U# $F; else echo REFERENCE_URLS=$U >> $F; fi; sed -i /^REPORT_AFTER=/d $F; echo REPORT_AFTER=$A >> $F"
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="0" echo   %~1 now watches: %URLS%
+if "%RC%"=="0" call :addafter %~2 %~5
 if "%RC%"=="0" exit /b 0
 if "%RC%"=="20" set "NOALERT=%NOALERT% %~1"
 if "%RC%"=="20" exit /b 0
 if "%RC%"=="255" echo   ! %~1 ^(%~2^): couldn't log in as %~3.
 if not "%RC%"=="255" echo   ! %~1: couldn't change its settings.
 set "NOTLINKED=%NOTLINKED% %~1"
+exit /b 0
+
+:addafter
+if defined AFTER set "AFTER=%AFTER%,http://%~1:%~2"
+if not defined AFTER set "AFTER=http://%~1:%~2"
 exit /b 0
 
 :addurl

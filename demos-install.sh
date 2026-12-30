@@ -659,7 +659,7 @@ node_security() {
 # Each node's health monitor compares its block height with the others (REFERENCE_URLS in
 # ~/.demos-monitor.env, which belongs to the node user: no sudo needed).
 link_fleet() {
-  local nodes="$1" name ip user port others out linked=0 failed="" noalert=""
+  local nodes="$1" name ip user port _np others out linked=0 failed="" noalert="" after=""
   if [[ $(printf '%s\n' "$nodes" | grep -c .) -lt 2 ]]; then
     warn "Your fleet has only one node: add another one first (option 5)."; return 0
   fi
@@ -667,8 +667,8 @@ link_fleet() {
   while read -r name ip user port _np; do
     others=$(printf '%s\n' "$nodes" | awk -v me="$name" '$1 != me {printf "%shttp://%s:%s", (n++ ? "," : ""), $2, $5}')
     out=$(ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
-      "U='$others'; set -f; F=\$HOME/.demos-monitor.env; [ -f \$F ] || exit 20; if grep -q ^REFERENCE_URLS= \$F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=\$U# \$F; else echo REFERENCE_URLS=\$U >> \$F; fi" 2>&1) \
-      && { ok "$name now watches: $others"; linked=$((linked + 1)); continue; }
+      "U='$others'; A='$after'; set -f; F=\$HOME/.demos-monitor.env; [ -f \$F ] || exit 20; if grep -q ^REFERENCE_URLS= \$F; then sed -i s#^REFERENCE_URLS=.*#REFERENCE_URLS=\$U# \$F; else echo REFERENCE_URLS=\$U >> \$F; fi; sed -i /^REPORT_AFTER=/d \$F; echo REPORT_AFTER=\$A >> \$F" 2>&1) \
+      && { ok "$name now watches: $others"; linked=$((linked + 1)); after="${after:+$after,}http://$ip:$_np"; continue; }
     case $? in
       20)  noalert="$noalert $name"; continue ;;
       255) warn "$name ($ip): couldn't log in as $user." ;;
@@ -677,6 +677,7 @@ link_fleet() {
     failed="$failed $name"
   done <<< "$nodes"
   ok "$linked node(s) linked"
+  (( linked < 2 )) || echo "  If one goes down you get one message about it, not one from every node."
   [[ -z "$noalert" ]] || echo "  No Telegram monitoring yet on:$noalert (set it up with option 4 to include them)."
   [[ -n "$failed" ]] && echo "  Not linked:$failed"
   return 0
