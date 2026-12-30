@@ -234,6 +234,19 @@ def linked_ref(problem):
     return problem[len(LINKED_DOWN):].split(" ")[0]
 
 
+def reported_elsewhere(cfg, state, now):
+    """True while a node ahead of this one is up to report linked outages: one message, not many."""
+    refs = [u.strip() for u in cfg["REFERENCE_URLS"].split(",")]
+    since = state.get("linked_down", {})
+    return any(u in refs and now - since.get(u, now) < LINK_DOWN_SECONDS
+               for u in (x.strip() for x in cfg["REPORT_AFTER"].split(",")) if u)
+
+
+def own_lines(summary):
+    """The summary for Telegram: each node reports itself, so the other nodes' lines are left out."""
+    return [s for s in summary if not s.startswith("Reference ") or "launcher option 4" in s]
+
+
 def alert_linked(cfg, state, linked, own, now):
     """Each linked node that is down gets its own message, apart from this node's status."""
     name = cfg["NODE_NAME"]
@@ -245,10 +258,7 @@ def alert_linked(cfg, state, linked, own, now):
     addresses = state.get("linked_addresses", {})
     remind_s = float(cfg["REMIND_HOURS"]) * 3600
     down = {linked_ref(p): p for p in linked}
-    # One message per outage: stay quiet while a node ahead of this one is up to send it
-    since = state.get("linked_down", {})
-    covered = any(u in refs and now - since.get(u, now) < LINK_DOWN_SECONDS
-                  for u in (x.strip() for x in cfg["REPORT_AFTER"].split(",")) if u)
+    covered = reported_elsewhere(cfg, state, now)
     status = f"{name}, which sent this, has a problem of its own." if own else f"{name}, which sent this, is OK."
     for ref, problem in down.items():
         if covered or (ref in told and not (remind_s > 0 and now - told[ref] > remind_s)):
@@ -488,7 +498,9 @@ def status_text(cfg):
             summary.append(line)
     own, linked = split_problems(problems)
     head = f"{'🔴' if own else '🟢'} Demos node {cfg['NODE_NAME']}: {'PROBLEM' if own else 'OK'}"
-    return "\n".join([head] + ["• " + p for p in own] + summary + ["🔴 " + p for p in linked])
+    if reported_elsewhere(cfg, state, time.time()):
+        linked = []
+    return "\n".join([head] + ["• " + p for p in own] + own_lines(summary) + ["🔴 " + p for p in linked])
 
 
 def wants_status(cfg, update):
@@ -664,7 +676,7 @@ def main():
 
     if own and (changed or reminder):
         text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in own)
-        text += "\n\n" + "\n".join(summary)
+        text += "\n\n" + "\n".join(own_lines(summary))
         if ":5455" in cfg["NODE_URL"] and any(s.startswith("Node: DOWN") for s in summary):
             text += ("\n\nA stopped node doesn't restart by itself, and rebooting won't start it. "
                      "If the server just rebooted, wait 5 minutes first. Otherwise run:  ~/start-mainnet.sh -d"
@@ -673,7 +685,7 @@ def main():
         if send_telegram(cfg, text):
             state["last_alert"] = now
     elif not own and previous:
-        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
+        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(own_lines(summary)))
         state["last_alert"] = now
 
     news = seat_change(state, word, mint, name)
