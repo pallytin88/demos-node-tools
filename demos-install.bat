@@ -252,7 +252,7 @@ goto :menu
 :nodeupd
 if defined STOPPED exit /b 0
 echo.
-echo ==^> %1 ^(%2^)
+echo ==^> %1 ^(%3@%2^)
 ssh -t -p %4 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 %3@%2 "%NODEUPD%"
 if not errorlevel 1 exit /b 0
 echo   ! Stopped at %1, so the remaining nodes were not touched.
@@ -304,7 +304,7 @@ goto :menu
 :powerlist
 set /a PWRN+=1
 set "PWR_%PWRN%=%1 %2 %3 %4"
-echo     %PWRN%^) %1 ^(%2^)
+echo     %PWRN%^) %1 ^(%3@%2^)
 exit /b 0
 
 :powerrun
@@ -843,7 +843,7 @@ exit /b 0
 
 :fleetcheck1
 echo.
-echo   %~1 ^(%~2^)
+echo   %~1 ^(%~3@%~2^)
 ssh -n -p %~4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %~3@%~2 "U=/usr/local/sbin/demos-update; [ -x $U ] || exit 20; sudo -n $U --check"
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="0" exit /b 0
@@ -878,7 +878,7 @@ exit /b 0
 set "LAST="
 if exist "%MARKS%\%1" set /p "LAST=" < "%MARKS%\%1"
 if "%LAST%"=="%SERIAL%" exit /b 0
-echo   New version: updating %1 ^(%2^) ...
+echo   New version: updating %1 ^(%3@%2^) ...
 ssh -n -p %4 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %3@%2 "U=/usr/local/sbin/demos-update; [ -x $U ] || exit 20; systemctl is-enabled --quiet demos-update.timer || exit 21; if [ $(id -u) = 0 ]; then $U --quiet; else sudo -n $U --quiet; fi" >nul 2>nul
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="0" goto :updated
@@ -953,7 +953,7 @@ if %NCOUNT%==0 goto :secother_once
 echo.
 echo   Which server?
 set "N=0"
-for /f "usebackq tokens=1-2" %%a in ("%LISTFILE%") do call :secshow %%a %%b
+for /f "usebackq tokens=1-3" %%a in ("%LISTFILE%") do call :secshow %%a %%b %%c
 echo     o^) Another server, by its IP
 echo     b^) Back
 set "PICK="
@@ -989,7 +989,7 @@ goto :menu
 
 :secshow
 set /a N+=1
-echo     %N%^) %1 ^(%2^)
+echo     %N%^) %1 ^(%3@%2^)
 exit /b 0
 
 :secpick

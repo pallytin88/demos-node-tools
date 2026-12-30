@@ -25,6 +25,7 @@ Settings live in ~/.demos-monitor.env (KEY=VALUE lines). See the guide, section 
 import fcntl
 import json
 import os
+import pwd
 import random
 import re
 import socket
@@ -150,7 +151,17 @@ def peer_blocks(info):
     return blocks
 
 
+def node_user():
+    """The login this node runs under (the monitor runs from that user's cron)."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (KeyError, OSError):
+        return ""
+
+
 def send_telegram(cfg, text):
+    if node_user():
+        text += f"\nNode user: {node_user()}"
     token, chat = cfg["TELEGRAM_BOT_TOKEN"], cfg["TELEGRAM_CHAT_ID"]
     if not token or not chat:
         print("Telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID); message not sent:")

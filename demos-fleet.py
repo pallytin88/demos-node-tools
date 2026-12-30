@@ -694,7 +694,7 @@ def web_snapshot(args, seats):
     out = []
     for n, (port, info, s) in zip(nodes, found):
         mainnet = port == 54550
-        row = {"name": n["name"], "ip": n["ip"], "network": "Beta mainnet" if mainnet else "Testnet",
+        row = {"name": n["name"], "ip": n["ip"], "user": n.get("node_user", ""), "network": "Beta mainnet" if mainnet else "Testnet",
                "state": "DOWN", "block": None, "behind": None, "peers": None, "ready": None,
                "address": "", "build": "", "consensus": "", "seat": "", "nft": "", "via": (info or {}).get("via", ""), "problems": []}
         address = info.get("identity") if info else seats.get(n["name"], {}).get("address")
@@ -753,6 +753,7 @@ function card(n){
   const c=el("div","card "+n.state),h=el("div","head"),d=el("dl");
   h.append(el("span","",n.name),el("span","",WORD[n.state]));
   const rows=[["Block",n.block],["Blocks behind",n.behind],["Peers",n.peers],["Ready",n.ready===null?null:n.ready?"Yes":"No"],["Build",n.build]];
+  if(n.user)rows.unshift(["Node user",n.user]);
   if(n.consensus)rows.push(["Consensus",n.consensus]);
   if(n.seat)rows.push(["NFT staking",n.seat]);
   if(n.nft)rows.push(["NFT",n.nft]);

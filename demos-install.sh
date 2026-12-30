@@ -271,7 +271,7 @@ update_node_software() {  # the Demos team's node code, one server at a time
   fi
   while read -r name ip user port _np <&3; do
     [[ -n "$name" ]] || continue
-    say "$name ($ip)"
+    say "$name ($user@$ip)"
     if ! update_one_software "$user" "$ip" "$port"; then
       warn "Stopped at $name, so the remaining nodes were not touched."
       echo "  If the connection dropped, the update may still be running there: check with demos-mainnet status."
@@ -295,7 +295,7 @@ node_power() {  # start or shut down the node on one server, never several at on
   pick=o
   if [[ -n "$nodes" ]]; then
     echo "  Which node?"
-    awk '{printf "    %d) %s (%s)\n", NR, $1, $2}' <<< "$nodes"
+    awk '{printf "    %d) %s (%s@%s)\n", NR, $1, $3, $2}' <<< "$nodes"
     echo "    o) Another server, by its IP"
     read -rp "  Choose (Enter to go back): " pick
   fi
@@ -373,7 +373,7 @@ check_fleet() {
   local nodes="$1" name ip user port rc waiting="" needpw="" none="" unreach="" serial
   say "Checking your fleet for updates"
   while read -r name ip user port _np; do
-    printf '\n  \033[1m%s\033[0m (%s)\n' "$name" "$ip"
+    printf '\n  \033[1m%s\033[0m (%s@%s)\n' "$name" "$user" "$ip"
     rc=0
     ssh -n -p "$port" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$user@$ip" \
       'U=/usr/local/sbin/demos-update; [ -x $U ] || exit 20; sudo -n $U --check' 2>&1 | sed 's/^/  /' || rc=${PIPESTATUS[0]}
@@ -594,15 +594,15 @@ fleet_auto_update() {
        elif E=$(sudo -n $U --quiet 2>&1 >/dev/null); then echo UPDATED
        else case "$E" in *password*) echo NEEDPW ;; *) echo FAILED ;; esac; fi' 2>/dev/null) || out=UNREACHABLE
     case "$out" in
-      UPDATED)   ok "$name ($ip): up to date"
+      UPDATED)   ok "$name ($user@$ip): up to date"
                  { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
-      AUTOOFF)   echo "  $name ($ip): automatic updates are off, so it was left as it is. 'Check for updates' updates it."
+      AUTOOFF)   echo "  $name ($user@$ip): automatic updates are off, so it was left as it is. 'Check for updates' updates it."
                  { grep -v "^$name " "$state" 2>/dev/null || true; echo "$name $serial"; } > "$state.tmp" && mv "$state.tmp" "$state" ;;
-      NEEDPW)    warn "$name ($ip): asks for a password. It stops asking after its next automatic check;"
+      NEEDPW)    warn "$name ($user@$ip): asks for a password. It stops asking after its next automatic check;"
                  echo "      or update it now with 'Check for updates'."; failed=1 ;;
-      NOUPDATER) warn "$name ($ip): has no demos-update yet. Choose 'Check for updates', then 'One node', for it once."; failed=1 ;;
+      NOUPDATER) warn "$name ($user@$ip): has no demos-update yet. Choose 'Check for updates', then 'One node', for it once."; failed=1 ;;
       UNREACHABLE) warn "$name ($ip): couldn't log in as $user (offline, wrong user or port, or your IP is blocked)."; failed=1 ;;
-      *)         warn "$name ($ip): the update didn't finish. Check it with 'Check for updates'."; failed=1 ;;
+      *)         warn "$name ($user@$ip): the update didn't finish. Check it with 'Check for updates'."; failed=1 ;;
     esac
   done <<< "$todo"
   if (( failed == 0 )); then ok "Fleet updated"
@@ -629,7 +629,7 @@ node_security() {
     count=$(printf '%s\n' "$nodes" | grep -c .)
     echo
     echo "  Which server?"
-    printf '%s\n' "$nodes" | awk '{printf "    %d) %s (%s)\n", NR, $1, $2}'
+    printf '%s\n' "$nodes" | awk '{printf "    %d) %s (%s@%s)\n", NR, $1, $3, $2}'
     echo "    o) Another server, by its IP"
     echo "    b) Back"
     read -rp "  Choose: " pick
