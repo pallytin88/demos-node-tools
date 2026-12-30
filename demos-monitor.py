@@ -515,23 +515,30 @@ def wants_status(cfg, update):
 def answer_commands(cfg, path):
     """One look at the bot's messages. Several nodes may share one bot, so updates are not
     taken off the queue: a negative offset returns the latest ones to every node, and each
-    node remembers which it has answered."""
+    node remembers the last /status it answered."""
     api = f"https://api.telegram.org/bot{cfg['TELEGRAM_BOT_TOKEN']}"
     updates = http_json(api + "/getUpdates?offset=-20&timeout=0").get("result", [])
     memory = load_state(path)
-    last = memory.get("last_update")
-    newest = max((u.get("update_id", 0) for u in updates), default=None)
-    if newest is None:
-        return
-    recent = time.time() - 300
-    asked = any(wants_status(cfg, u)
-                and (u.get("message") or u.get("channel_post") or {}).get("date", 0) >= recent
-                and (last is None or u.get("update_id", 0) > last)
-                for u in updates)
-    if newest != last:
-        memory["last_update"] = newest
-        save_state(path, memory)
-    if asked:
+    asked = []   # (date, message id, update id) of each /status in the list
+    for u in updates:
+        if wants_status(cfg, u):
+            msg = u.get("message") or u.get("channel_post")
+            asked.append((msg.get("date", 0), msg.get("message_id", 0), u.get("update_id", 0)))
+    # Remember the message itself and never go back: the list can differ from one look to the
+    # next, and a place in it that moved backwards made the same /status look new again.
+    done = tuple(memory.get("answered") or (0, 0))
+    last = memory.pop("last_update", None)   # what older versions remembered
+    if last is not None:
+        done = max([done] + [a[:2] for a in asked if a[2] <= last])
+    fresh = [a for a in asked if a[:2] > done and a[0] >= time.time() - 300]
+    if fresh:
+        done = max(fresh)[:2]
+    if last is not None or fresh:
+        memory["answered"] = list(done)
+        save_state(path, memory)   # before sending, so a failure can't repeat the reply
+    if fresh:
+        date, mid, uid = max(fresh)
+        print(f"Answering /status: message {mid}, update {uid}, sent {int(time.time() - date)}s ago", flush=True)
         send_telegram(cfg, status_text(cfg))
 
 
