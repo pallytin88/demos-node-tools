@@ -2406,6 +2406,7 @@ DEFAULTS = {
     "NODE_URL": "http://localhost:53550",
     "NODE_NAME": socket.gethostname(),
     "REFERENCE_URLS": "",          # comma-separated, e.g. https://node2.demos.sh
+    "REPORT_AFTER": "",            # linked nodes that report outages first (set by the launcher)
     "MAX_LAG_BLOCKS": "20",        # alert if this many blocks behind the network
     "STALL_MINUTES": "15",         # alert if the block height doesn't move for this long
     "REMIND_HOURS": "6",           # repeat an unresolved alert this often (0 = never)
@@ -2605,9 +2606,13 @@ def alert_linked(cfg, state, linked, own, now):
     addresses = state.get("linked_addresses", {})
     remind_s = float(cfg["REMIND_HOURS"]) * 3600
     down = {linked_ref(p): p for p in linked}
+    # One message per outage: stay quiet while a node ahead of this one is up to send it
+    since = state.get("linked_down", {})
+    covered = any(u in refs and now - since.get(u, now) < LINK_DOWN_SECONDS
+                  for u in (x.strip() for x in cfg["REPORT_AFTER"].split(",")) if u)
     status = f"{name}, which sent this, has a problem of its own." if own else f"{name}, which sent this, is OK."
     for ref, problem in down.items():
-        if ref in told and not (remind_s > 0 and now - told[ref] > remind_s):
+        if covered or (ref in told and not (remind_s > 0 and now - told[ref] > remind_s)):
             continue
         lines = [f"🔴 Linked node {ref} is DOWN", "• " + problem[len(LINKED_DOWN):]]
         if ref in addresses:
