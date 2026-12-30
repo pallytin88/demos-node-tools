@@ -643,7 +643,8 @@ apt-get() { wait_for_apt; command apt-get "$@"; }
 apt-get update -y
 apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
 apt-get install -y curl git wget unzip build-essential ca-certificates gnupg lsb-release \
-  ufw fail2ban unattended-upgrades byobu python3 netcat-openbsd
+  ufw fail2ban unattended-upgrades byobu python3 netcat-openbsd cron logrotate sudo
+systemctl enable --now cron >/dev/null 2>&1 || true   # minimal images come without it
 if dpkg -s cmdtest >/dev/null 2>&1; then
   apt-get remove -y cmdtest   # provides a fake 'yarn' that breaks ./run
   ok "Removed cmdtest (fake yarn)"
