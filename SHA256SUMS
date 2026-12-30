@@ -1,4 +1,4 @@
-# serial 1798599027 (2026-12-30 02:50 UTC)  github.com/pallytin88/demos-node-tools
+# serial 1798599833 (2026-12-30 03:03 UTC)  github.com/pallytin88/demos-node-tools
 675bee21115ab6918f25cac3f2b07acc8dc9b498089949ad8e2d9001141350af  demos-node-setup.sh
 76ce52d7f2d558aa9f8eb7bc3d26a3f7a4c721ca83c59ad0b30496148c6d94b0  demos-update
 b13e3c0672f2d1134ae8acbc772dadac5237661b0a6206c25a807459bd2f26f9  demos-addons
@@ -8,7 +8,7 @@ f669b515103bdaeb3201166054efd9c2ca857552fb093bc366678ff882fbff27  demos-mainnet
 9e1793ef249afa4255586ca29f71d08182de43d155500e8f47194ead8676f5ec  demos-guard
 77d2dcae726d24f4284c649c74f021f15a7292170fa0cbb1cf347a5e4e7b818b  demos-install.sh
 6d9d68dca8564488bf7451909d6275ce5646500502f0e4d76a3d85e8404bfe0a  mainnet.conf
-ba2df9d56eb616afbbe4bcb9566553e5d1efe496bcffdd92a6df172f99379ca2  mainnet_peerlist.json
+371cc8f3d8997e00211501d0f18e656e9ed35605a9a55e43ac9a68dfc85a9bb0  mainnet_peerlist.json
 855c74430be8fd35461fe444db95a613748e4182477161463d3a8804fc9a8309  mainnet-status
 92b44a7a35a0513ffde78f08fd229227cdba0549bcbeec886ffd63c3ea8d0934  demos-fleet.py
 2e7566a8dee72d5bc84e5b6a37a242ee00d69e18db18edfa7eb2ce4ac41d559b  demos-install.bat
