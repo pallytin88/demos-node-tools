@@ -44,6 +44,7 @@ DEFAULTS = {
     "TELEGRAM_CHAT_ID": "",
     "NODE_URL": "http://localhost:53550",
     "NODE_NAME": socket.gethostname(),
+    "NODE_NOTE": "",               # written by the dashboard, shown in every message
     "REFERENCE_URLS": "",          # comma-separated, e.g. https://node2.demos.sh
     "REPORT_AFTER": "",            # linked nodes that report outages first (set by the launcher)
     "MAX_LAG_BLOCKS": "20",        # alert if this many blocks behind the network
@@ -163,6 +164,8 @@ def node_user():
 def send_telegram(cfg, text):
     if node_user():
         text += f"\nNode user: {node_user()}"
+    if cfg.get("NODE_NOTE"):
+        text += f"\nNote: {cfg['NODE_NOTE']}"
     token, chat = cfg["TELEGRAM_BOT_TOKEN"], cfg["TELEGRAM_CHAT_ID"]
     if not token or not chat:
         print("Telegram not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID); message not sent:")

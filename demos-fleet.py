@@ -770,11 +770,13 @@ function card(n){
   if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
   return c}
 async function editNote(n){
-  const note=prompt("Note for "+n.name+", for example which VPS service it is on (leave empty to remove it):",n.note||"");
+  const note=prompt("Note for "+n.name+", for example which VPS service it is on. It also appears in this node's Telegram messages. Leave empty to remove it:",n.note||"");
   if(note===null)return;
   const r=await fetch("/api/note",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({node:n.name,note})}).catch(()=>null);
   if(!r||!r.ok){alert("Couldn't save the note. Is the dashboard still running?");return}
-  n.note=note.trim().slice(0,100)}
+  n.note=note.trim().slice(0,100);
+  const a=await r.json().catch(()=>({}));
+  if(a.problem)alert("Saved here, but Telegram won't show it: "+a.problem)}
 function title(name){document.getElementById("name").textContent=name;document.title=name}
 document.getElementById("ren").onclick=async()=>{
   const name=prompt("Name for your fleet (leave empty for the usual title):",document.getElementById("name").textContent);
@@ -848,6 +850,41 @@ def save_note(args, node, note):
     with open(notes_file(args) + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(notes, fh, indent=1)
     os.replace(notes_file(args) + ".tmp", notes_file(args))
+    return note
+
+
+# Runs on the node: keeps the note in the Telegram monitor's settings file
+NOTE_SCRIPT = """import os, shutil, sys
+path = os.path.expanduser("~/.demos-monitor.env")
+if not os.path.exists(path):
+    sys.exit(20)
+with open(path, encoding="utf-8") as fh:
+    lines = [l for l in fh.read().splitlines() if not l.startswith("NODE_NOTE=")]
+if NOTE:
+    lines.append("NODE_NOTE=" + NOTE)
+shutil.copy2(path, path + ".tmp")
+with open(path + ".tmp", "w", encoding="utf-8") as fh:
+    fh.write("\\n".join(lines) + "\\n")
+os.replace(path + ".tmp", path)
+"""
+
+
+def send_note(n, note):
+    """Puts the note on its node, so Telegram messages show it. Returns "" or why it couldn't."""
+    if not n.get("node_user"):
+        return "fleet.conf has no node_user for this node"
+    cmd = ssh_base(n, n["node_user"], int(n.get("ssh_port", 22)))
+    cmd[1:1] = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+    try:
+        done = subprocess.run(cmd + ["python3 -"], input="NOTE = %r\n" % note + NOTE_SCRIPT, capture_output=True,
+                              timeout=45, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return "couldn't reach the node over SSH"
+    if done.returncode == 20:
+        return "Telegram Monitoring isn't set up on this node (launcher option 4)"
+    if done.returncode != 0:
+        return (done.stderr.strip().splitlines() or ["SSH failed"])[-1][:120]
+    return ""
 
 
 def web_server(args, port):
@@ -879,7 +916,18 @@ def web_server(args, port):
                     node, note = sent["node"], sent["note"]
                     if not isinstance(note, str) or node not in [n["name"] for n in latest["nodes"]]:
                         raise ValueError
-                    save_note(args, node, note)
+                    note = save_note(args, node, note)
+                    try:
+                        why = send_note(next(n for n in load_fleet(args) if n["name"] == node), note)
+                    except (SystemExit, StopIteration, ValueError, configparser.Error):
+                        why = "couldn't read fleet.conf"
+                    answer = json.dumps({"problem": why}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(answer)))
+                    self.end_headers()
+                    self.wfile.write(answer)
+                    return
             except (OSError, ValueError, KeyError, TypeError):
                 self.send_error(400)
                 return
