@@ -742,7 +742,8 @@ h1{margin:0;font-size:22px;display:inline}#ren{margin-left:10px;font:inherit;fon
 .sub{color:var(--dim);margin-bottom:10px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .label{color:var(--dim);margin-top:10px}.addr{display:block;width:100%;padding:0;border:0;background:none;color:inherit;text-align:left;font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;cursor:pointer}
-.problem{margin-top:10px;font-weight:600}.stale{opacity:.45}
+.problem{margin-top:10px;font-weight:600}.note{margin-bottom:6px;font-weight:600;overflow-wrap:anywhere}
+.edit{display:block;margin-bottom:10px;padding:0 6px;font:inherit;font-size:12px;color:var(--dim);background:none;border:1px solid var(--dim);border-radius:6px;cursor:pointer}.stale{opacity:.45}
 </style></head><body>
 <h1 id="name">My Demos nodes</h1><button id="ren" type="button">Rename</button><div id="sum">Checking...</div><div id="note"></div><div id="grid"></div>
 <script>
@@ -758,13 +759,22 @@ function card(n){
   if(n.seat)rows.push(["NFT staking",n.seat]);
   if(n.nft)rows.push(["NFT",n.nft]);
   for(const [k,v] of rows)d.append(el("dt","",k),el("dd","",show(v)));
-  c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip+(n.via?" \u00b7 read over "+n.via:"")),d);
+  c.append(h,el("div","sub",n.network+" \u00b7 "+n.ip+(n.via?" \u00b7 read over "+n.via:"")));
+  if(n.note)c.append(el("div","note",n.note));
+  const b=el("button","edit",n.note?"Edit note":"Add note");b.type="button";b.onclick=()=>editNote(n);
+  c.append(b,d);
   if(n.address){
     const a=el("button","addr",n.address);a.type="button";a.title="Click to copy";
     a.onclick=()=>navigator.clipboard.writeText(n.address).then(()=>{a.textContent="Copied"});
     c.append(el("div","label","Node address (click to copy)"),a)}
   if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
   return c}
+async function editNote(n){
+  const note=prompt("Note for "+n.name+", for example which VPS service it is on (leave empty to remove it):",n.note||"");
+  if(note===null)return;
+  const r=await fetch("/api/note",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({node:n.name,note})}).catch(()=>null);
+  if(!r||!r.ok){alert("Couldn't save the note. Is the dashboard still running?");return}
+  n.note=note.trim().slice(0,100)}
 function title(name){document.getElementById("name").textContent=name;document.title=name}
 document.getElementById("ren").onclick=async()=>{
   const name=prompt("Name for your fleet (leave empty for the usual title):",document.getElementById("name").textContent);
@@ -814,8 +824,35 @@ def save_name(args, name):
     return name or DEFAULT_NAME
 
 
+def notes_file(args):
+    return os.path.join(os.path.dirname(conf_path(args)), "dashboard-notes.json")
+
+
+def load_notes(args):
+    try:
+        with open(notes_file(args), encoding="utf-8") as fh:
+            notes = json.load(fh)
+        return {k: v for k, v in notes.items() if isinstance(v, str)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_note(args, node, note):
+    """What the user wrote about a node (such as its VPS service); an empty note removes it."""
+    notes = load_notes(args)
+    note = "".join(c for c in note if c.isprintable()).strip()[:100]
+    if note:
+        notes[node] = note
+    else:
+        notes.pop(node, None)
+    with open(notes_file(args) + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(notes, fh, indent=1)
+    os.replace(notes_file(args) + ".tmp", notes_file(args))
+
+
 def web_server(args, port):
-    """A server for this computer only. It reads the nodes; all it can change is the page's title."""
+    """A server for this computer only. It reads the nodes; all it can change is the page's title
+    and the notes."""
     latest = {"time": 0, "nodes": [], "note": "", "name": load_name(args)}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -824,19 +861,25 @@ def web_server(args, port):
             return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}",
                                                 f"localhost:{self.server.server_port}")
 
-        def do_POST(self):   # rename, and only when asked by this page itself
+        def do_POST(self):   # rename or a note, and only when asked by this page itself
             if (not self.local() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
-                    or self.headers.get("Content-Type") != "application/json" or self.path != "/api/name"):
+                    or self.headers.get("Content-Type") != "application/json" or self.path not in ("/api/name", "/api/note")):
                 self.send_error(403)
                 return
             try:
                 size = int(self.headers.get("Content-Length", ""))
                 if not 0 <= size <= 1000:
                     raise ValueError
-                name = json.loads(self.rfile.read(size).decode("utf-8"))["name"]
-                if not isinstance(name, str):
-                    raise ValueError
-                latest["name"] = save_name(args, name)
+                sent = json.loads(self.rfile.read(size).decode("utf-8"))
+                if self.path == "/api/name":
+                    if not isinstance(sent["name"], str):
+                        raise ValueError
+                    latest["name"] = save_name(args, sent["name"])
+                else:
+                    node, note = sent["node"], sent["note"]
+                    if not isinstance(note, str) or node not in [n["name"] for n in latest["nodes"]]:
+                        raise ValueError
+                    save_note(args, node, note)
             except (OSError, ValueError, KeyError, TypeError):
                 self.send_error(400)
                 return
@@ -850,7 +893,9 @@ def web_server(args, port):
             if self.path == "/":
                 body, kind = WEB_PAGE.encode(), "text/html; charset=utf-8"
             elif self.path == "/api/status":
-                body, kind = json.dumps(latest).encode(), "application/json"
+                notes = load_notes(args)
+                rows = [dict(n, note=notes.get(n["name"], "")) for n in latest["nodes"]]
+                body, kind = json.dumps(dict(latest, nodes=rows)).encode(), "application/json"
             else:
                 self.send_error(404)
                 return
