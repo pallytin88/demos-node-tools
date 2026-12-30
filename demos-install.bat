@@ -169,13 +169,19 @@ echo ==^> 4/4  Starting the setup on the VPS
 echo   The setup runs in a tmux session called 'demos-setup' on the VPS. If your connection
 echo   drops, it keeps running: run the installer again and choose 'Reconnect'.
 pause
-ssh -t %OPTS% %LOGIN%@%IP% "command -v tmux >/dev/null || { echo Installing tmux...; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; tmux new-session -A -s demos-setup '%RUN%; echo; echo Setup finished. Type exit to close this window.; exec bash'"
+ssh -t %OPTS% %LOGIN%@%IP% "command -v tmux >/dev/null || { echo Installing tmux...; sudo sh -c 'apt-get update -qq; apt-get -o DPkg::Lock::Timeout=600 install -y tmux' >/dev/null; }; command -v tmux >/dev/null || { echo Could not install tmux, so the setup did not start.; exit 43; }; tmux new-session -A -s demos-setup '%RUN%; echo; echo Setup finished. Type exit to close this window.; exec bash'"
+if errorlevel 1 goto :startfail
 echo.
 echo   Back on your computer. To run the node:
 echo     1. Log in as your node user, then run:  byobu
 echo     2. Start the node:  ~/start-mainnet.sh   ^(F6 leaves it running^)
 echo   DEMOS NFT holders: after syncing has completed ^(TG bot /status, or demos-mainnet status^),
 echo   choose 7 to stake your NFT.
+goto :end
+:startfail
+echo.
+echo   ! The setup didn't start, or the connection dropped ^(see above^).
+echo   Run this again: choose Reconnect if it was running, or Set up a node if not.
 goto :end
 
 rem ============================================================== 2. check a node for updates
@@ -1031,7 +1037,7 @@ exit /b 0
 :remotefetch
 rem The VPS downloads FETCHFILE from GitHub to ~/FETCHFILE and checks the signature and checksum itself.
 rem Same commands as in demos-install.sh.
-ssh %OPTS% %LOGIN%@%IP% "R=%TOOLS_REPO%; B=%TOOLS_BRANCH%; S='%TOOLS_SIGNER%'; F=%FETCHFILE%; set -e; command -v curl >/dev/null || apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null; T=$(mktemp -d); cd $T; C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' https://api.github.com/repos/$R/commits/$B 2>/dev/null || true); [[ $C =~ ^[0-9a-f]{40}$ ]] || C=$B; U=https://raw.githubusercontent.com/$R/$C; curl -fsSL --retry 3 -o s.sh $U/$F; curl -fsSL --retry 3 -o SUMS $U/SHA256SUMS; [[ -n $S ]] || { echo '  No signing key is set in this installer. Nothing was run.'; exit 1; }; curl -fsSL --retry 3 -o SUMS.sig $U/SHA256SUMS.sig; echo demos-tools $S > as; ssh-keygen -Y verify -f as -I demos-tools -n demos-tools -s SUMS.sig < SUMS >/dev/null 2>&1 || { echo '  SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run.'; exit 1; }; echo '  Signature checked'; H=$(awk -v f=$F '$2==f{print $1; exit}' SUMS); [[ -n $H && $(sha256sum s.sh | cut -c1-64) == $H ]] || { echo '  CHECKSUM FAILED. Nothing was run.'; exit 1; }; bash -n s.sh; install -m 700 s.sh $HOME/$F; echo '  Downloaded version '${C:0:12}' to '$HOME/$F; cd /; rm -rf $T"
+ssh %OPTS% %LOGIN%@%IP% "R=%TOOLS_REPO%; B=%TOOLS_BRANCH%; S='%TOOLS_SIGNER%'; F=%FETCHFILE%; set -e; command -v curl >/dev/null || { apt-get update -qq >/dev/null; apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null; }; T=$(mktemp -d); cd $T; C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' https://api.github.com/repos/$R/commits/$B 2>/dev/null || true); [[ $C =~ ^[0-9a-f]{40}$ ]] || C=$B; U=https://raw.githubusercontent.com/$R/$C; curl -fsSL --retry 3 -o s.sh $U/$F; curl -fsSL --retry 3 -o SUMS $U/SHA256SUMS; [[ -n $S ]] || { echo '  No signing key is set in this installer. Nothing was run.'; exit 1; }; curl -fsSL --retry 3 -o SUMS.sig $U/SHA256SUMS.sig; echo demos-tools $S > as; ssh-keygen -Y verify -f as -I demos-tools -n demos-tools -s SUMS.sig < SUMS >/dev/null 2>&1 || { echo '  SIGNATURE CHECK FAILED: the files on GitHub were not signed by the expected key. Nothing was run.'; exit 1; }; echo '  Signature checked'; H=$(awk -v f=$F '$2==f{print $1; exit}' SUMS); [[ -n $H && $(sha256sum s.sh | cut -c1-64) == $H ]] || { echo '  CHECKSUM FAILED. Nothing was run.'; exit 1; }; bash -n s.sh; install -m 700 s.sh $HOME/$F; echo '  Downloaded version '${C:0:12}' to '$HOME/$F; cd /; rm -rf $T"
 exit /b %ERRORLEVEL%
 
 :fetchlocal

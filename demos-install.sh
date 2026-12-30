@@ -101,7 +101,7 @@ remote_fetch() {  # remote_fetch FILE: the VPS downloads FILE from GitHub to ~/F
   # Same commands as in demos-install.bat. The VPS checks the signature and checksum itself.
   ssh "${SSH_OPTS[@]}" "$LOGIN@$IP" "R=$(printf %q "$TOOLS_REPO") B=$(printf %q "$TOOLS_BRANCH") S=$(printf %q "$TOOLS_SIGNER") F=$(printf %q "$1") bash -s" <<'REMOTE'
 set -e
-command -v curl >/dev/null || apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null
+command -v curl >/dev/null || { apt-get update -qq >/dev/null; apt-get -o DPkg::Lock::Timeout=600 install -y curl >/dev/null; }
 D="$HOME/$F"
 T=$(mktemp -d); cd "$T"
 C=$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$R/commits/$B" 2>/dev/null || true)
@@ -237,8 +237,10 @@ setup_node() {
 EOF
   read -rp "  Press Enter to start..." _
   ssh -t "${SSH_OPTS[@]}" "$LOGIN@$IP" \
-    "command -v tmux >/dev/null || { echo 'Installing tmux...'; sudo apt-get -o DPkg::Lock::Timeout=600 install -y tmux >/dev/null; }; \
-     tmux new-session -A -s $SESSION '$RUN; echo; echo Setup finished. Type exit to close this window.; exec bash'"
+    "command -v tmux >/dev/null || { echo 'Installing tmux...'; sudo sh -c 'apt-get update -qq; apt-get -o DPkg::Lock::Timeout=600 install -y tmux' >/dev/null; }; \
+     command -v tmux >/dev/null || { echo 'Could not install tmux, so the setup did not start.'; exit 43; }; \
+     tmux new-session -A -s $SESSION '$RUN; echo; echo Setup finished. Type exit to close this window.; exec bash'" \
+    || { echo; warn "The setup didn't start, or the connection dropped (see above). Run this again: choose Reconnect if it was running, or Set up a node if not."; return 0; }
   echo
   ok "Back on your computer. To run the node:"
   echo "      1. Log in as your node user, then run:  byobu"
