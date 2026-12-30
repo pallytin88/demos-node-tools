@@ -770,7 +770,7 @@ function card(n){
   if(n.problems.length)c.append(el("div","problem",n.problems.join(", ")));
   return c}
 async function editNote(n){
-  const note=prompt("Note for "+n.name+", for example which VPS service it is on. It also appears in this node's Telegram messages. Leave empty to remove it:",n.note||"");
+  const note=prompt("Note for "+n.name+", for example which VPS service it is on. It also appears in this node's Telegram messages, so no passwords, seed phrases, keys or account numbers. Leave empty to remove it:",n.note||"");
   if(note===null)return;
   const r=await fetch("/api/note",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({node:n.name,note})}).catch(()=>null);
   if(!r||!r.ok){alert("Couldn't save the note. Is the dashboard still running?");return}
@@ -885,6 +885,32 @@ def send_note(n, note):
     if done.returncode != 0:
         return (done.stderr.strip().splitlines() or ["SSH failed"])[-1][:120]
     return ""
+
+
+def cmd_notes(args):
+    """Type notes from the launcher: the same file the dashboard shows, and sent to each node for Telegram."""
+    while True:
+        nodes, notes = load_fleet(args), load_notes(args)
+        print("\n  Notes for your nodes (they also show on the dashboard and in Telegram)")
+        print("  Don't put sensitive info in a note: no passwords, seed phrases, keys or account numbers.")
+        for i, n in enumerate(nodes, 1):
+            print(f"    {i}) {n['name']} ({n['ip']}): {notes.get(n['name'], '-')}")
+        try:
+            pick_ = input("  Which node? (number, or Enter to go back): ").strip()
+            if not pick_:
+                return
+            if not (pick_.isdecimal() and 1 <= int(pick_) <= len(nodes)):
+                print("  Type a number from the list.")
+                continue
+            node = nodes[int(pick_) - 1]
+            typed = input(f"  Note for {node['name']} (Enter keeps it, - removes it): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        note = save_note(args, node["name"], "" if typed == "-" else typed or notes.get(node["name"], ""))
+        print("  Saved. Sending it to the node...")
+        why = send_note(node, note)
+        print(f"  Telegram won't show it: {why}" if why else "  The node has it, for its Telegram messages.")
 
 
 def web_server(args, port):
@@ -1073,6 +1099,7 @@ def main():
     ap.add_argument("--config", default=os.path.join(HERE, "fleet.conf"), help="fleet settings file")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init")
+    sub.add_parser("notes", help="write a note for each node").set_defaults(func=cmd_notes)
     sub.add_parser("list")
     p = sub.add_parser("config"); p.add_argument("node")
     p = sub.add_parser("deploy"); p.add_argument("node"); p.add_argument("--dry-run", action="store_true")
@@ -1106,7 +1133,7 @@ def main():
     if args.cmd in ("deploy", "versions", "exec", "switch", "mainnet") and not args.dry_run and not shutil.which("ssh"):
         sys.exit("The ssh command was not found. Windows 10/11: Settings > Apps > Optional features > "
                  "OpenSSH Client. Linux: sudo apt install openssh-client")
-    {"init": cmd_init, "list": cmd_list, "config": cmd_config, "deploy": cmd_deploy, "status": cmd_status,
+    {"notes": cmd_notes, "init": cmd_init, "list": cmd_list, "config": cmd_config, "deploy": cmd_deploy, "status": cmd_status,
      "history": cmd_history, "ports": cmd_ports, "web": cmd_web, "versions": cmd_versions, "exec": cmd_exec,
      "switch": cmd_switch, "mainnet": cmd_mainnet}[args.cmd](args)
 

@@ -59,9 +59,10 @@ echo     9^) Node dashboard ^(live web page of your fleet, on this computer^)
 echo    10^) Back up or restore ^(node identity and SSH key^)
 echo    11^) Shut down or restart a node ^(asks for its password^)
 echo    12^) Command list ^(what to type on your server^)
+echo    13^) Notes for your nodes ^(also shown on the dashboard and in Telegram^)
 echo     q^) Quit
 set "CHOICE="
-set /p "CHOICE=  Choose 1-12 or q: "
+set /p "CHOICE=  Choose 1-13 or q: "
 if "%CHOICE%"=="1" goto :setup
 if "%CHOICE%"=="2" goto :checkupd
 if "%CHOICE%"=="3" goto :reconnect
@@ -74,8 +75,9 @@ if "%CHOICE%"=="9" goto :dashboard
 if "%CHOICE%"=="10" goto :backupmenu
 if "%CHOICE%"=="11" goto :nodepower
 if "%CHOICE%"=="12" goto :cmdlist
+if "%CHOICE%"=="13" goto :nodenotes
 if /i "%CHOICE%"=="q" goto :end
-echo   Type a number from 1 to 12, or q.
+echo   Type a number from 1 to 13, or q.
 goto :menu
 
 rem ======================================================================= 1. set up a node
@@ -412,6 +414,32 @@ echo   The download on the VPS failed ^(see the message above^).
 goto :menu
 
 rem ====================================================================== 5. add a VPS to the fleet
+:nodenotes
+if not defined LOCAL goto :notes2
+echo   This option needs the GitHub repository ^(this copy runs in --local mode^).
+goto :menu
+:notes2
+set "FDIR=%USERPROFILE%\demos-fleet"
+if exist "%FDIR%\fleet.conf" goto :notes3
+echo   ! There are no nodes in your fleet yet: add them first ^(option 5^).
+goto :menu
+:notes3
+set "PY="
+py -3 -c "import sys; sys.exit(sys.version_info < (3, 8))" >nul 2>nul && set "PY=py -3"
+if not defined PY python -c "import sys; sys.exit(sys.version_info < (3, 8))" >nul 2>nul && set "PY=python"
+if defined PY goto :notes4
+echo   ! Notes need Python 3.8 or newer: get it from https://www.python.org/downloads/
+echo     In its installer, tick "Add python.exe to PATH", then open the launcher again.
+goto :menu
+:notes4
+call :fetchlocal demos-fleet.py "%FDIR%\demos-fleet.py"
+if errorlevel 1 goto :notesfail
+%PY% "%FDIR%\demos-fleet.py" notes
+goto :menu
+:notesfail
+echo   ! Couldn't download from GitHub.
+goto :menu
+
 :dashboard
 if not defined LOCAL goto :dash2
 echo   This option needs the GitHub repository ^(this copy runs in --local mode^).

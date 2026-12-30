@@ -170,6 +170,19 @@ dashboard() {  # a live web page of the fleet, served on this computer only
   if dash_running; then echo "  The menu stays usable. It runs until you quit the launcher, or choose 9 again to stop it."; fi
 }
 
+node_notes() {  # the same notes as on the dashboard
+  [[ -z "$LOCAL" ]] || die "This option needs the GitHub repository (this copy runs in --local mode)."
+  local dir="$HOME/demos-fleet"
+  if [[ ! -f "$dir/fleet.conf" ]] || [[ -z "$(fleet_nodes "$dir/fleet.conf")" ]]; then
+    warn "There are no nodes in your fleet yet: add them first (option 5)."; return 0
+  fi
+  if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    warn "Notes need Python 3.8 or newer: get it from https://www.python.org/downloads/"; return 0
+  fi
+  (local_fetch demos-fleet.py "$dir/demos-fleet.py") || return 0
+  python3 "$dir/demos-fleet.py" notes || warn "The notes screen stopped early (see the message above)."
+}
+
 # ---------------------------------------------------------------------------- 1. set up a node
 setup_node() {
   if [[ -n "$LOCAL" ]]; then
@@ -877,8 +890,9 @@ while :; do
   echo "   10) Back up or restore (node identity and SSH key)"
   echo "   11) Shut down or restart a node (asks for its password)"
   echo "   12) Command list (what to type on your server)"
+  echo "   13) Notes for your nodes (also shown on the dashboard and in Telegram)"
   echo "    q) Quit"
-  read -rp "  Choose 1-12 or q: " CHOICE
+  read -rp "  Choose 1-13 or q: " CHOICE
   case "$CHOICE" in
     1) setup_node; exit 0 ;;
     2) check_updates ;;
@@ -897,7 +911,8 @@ while :; do
     10) backup_menu ;;
     11) node_power ;;
     12) command_list ;;
+    13) node_notes ;;
     q|Q) exit 0 ;;
-    *) warn "Type a number from 1 to 12, or q." ;;
+    *) warn "Type a number from 1 to 13, or q." ;;
   esac
 done
