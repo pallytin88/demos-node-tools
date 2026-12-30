@@ -223,6 +223,43 @@ def address_line(state):
     return f"Node address: {state['address']}" if state.get("address") else ""
 
 
+def split_problems(problems):
+    """(this node's own problems, linked nodes that are down)."""
+    linked = [p for p in problems if p.startswith(LINKED_DOWN)]
+    return [p for p in problems if p not in linked], linked
+
+
+def linked_ref(problem):
+    return problem[len(LINKED_DOWN):].split(" ")[0]
+
+
+def alert_linked(cfg, state, linked, own, now):
+    """Each linked node that is down gets its own message, apart from this node's status."""
+    name = cfg["NODE_NAME"]
+    told = state.get("linked_alerted")
+    if told is None:  # first run after an update: don't repeat what the old version already sent
+        told = {linked_ref(p): state.get("last_alert", now)
+                for p in state.get("problems", []) if p.startswith(LINKED_DOWN)}
+    refs = [u.strip() for u in cfg["REFERENCE_URLS"].split(",")]
+    addresses = state.get("linked_addresses", {})
+    remind_s = float(cfg["REMIND_HOURS"]) * 3600
+    down = {linked_ref(p): p for p in linked}
+    status = f"{name}, which sent this, has a problem of its own." if own else f"{name}, which sent this, is OK."
+    for ref, problem in down.items():
+        if ref in told and not (remind_s > 0 and now - told[ref] > remind_s):
+            continue
+        lines = [f"🔴 Linked node {ref} is DOWN", "• " + problem[len(LINKED_DOWN):]]
+        if ref in addresses:
+            lines.append(f"Its node address: {addresses[ref]}")
+        if send_telegram(cfg, "\n".join(lines + [status])):
+            told[ref] = now
+    for ref in [r for r in told if r not in down]:
+        # not in refs: it was unlinked, so there is nothing to announce
+        if ref not in refs or send_telegram(cfg, f"✅ Linked node {ref} is answering again\n{status}"):
+            del told[ref]
+    state["linked_alerted"] = told
+
+
 def check(cfg, state, now):
     """Returns (problems, summary_lines) and updates state in place."""
     problems, summary = [], []
@@ -280,7 +317,10 @@ def check(cfg, state, now):
     state["linked_down"] = down
     for ref in refs:
         try:
-            ref_block, _ = own_block(node_info(ref))
+            ref_info = node_info(ref)
+            ref_block, _ = own_block(ref_info)
+            if isinstance(ref_info.get("identity"), str):   # to name it when it stops answering
+                state.setdefault("linked_addresses", {})[ref] = ref_info["identity"]
             if isinstance(ref_block, int):
                 network.append(ref_block)
                 summary.append(f"Reference {ref}: {ref_block}")
@@ -441,8 +481,9 @@ def status_text(cfg):
         line = consensus_line(cfg, state.get("address"))
         if line:
             summary.append(line)
-    head = f"{'🔴' if problems else '🟢'} Demos node {cfg['NODE_NAME']}: {'PROBLEM' if problems else 'OK'}"
-    return "\n".join([head] + ["• " + p for p in problems] + summary)
+    own, linked = split_problems(problems)
+    head = f"{'🔴' if own else '🟢'} Demos node {cfg['NODE_NAME']}: {'PROBLEM' if own else 'OK'}"
+    return "\n".join([head] + ["• " + p for p in own] + summary + ["🔴 " + p for p in linked])
 
 
 def wants_status(cfg, update):
@@ -600,7 +641,7 @@ def main():
         summary.append(seat_line(cfg, word, mint))
 
     if "--status" in args:
-        print(f"{name}: {'OK' if not problems else 'PROBLEM'}")
+        print(f"{name}: {'OK' if not split_problems(problems)[0] else 'PROBLEM'}")
         for line in summary:
             print("  " + line)
         for p in problems:
@@ -608,14 +649,16 @@ def main():
         save_state(cfg["STATE_FILE"], state)
         return
 
-    previous = state.get("problems", [])
+    own, linked = split_problems(problems)
+    previous = split_problems(state.get("problems", []))[0]
+    alert_linked(cfg, state, linked, own, now)   # before "problems" is overwritten below
     remind_s = float(cfg["REMIND_HOURS"]) * 3600
-    keys = sorted(map(alert_key, problems))
+    keys = sorted(map(alert_key, own))
     changed = keys != sorted(map(alert_key, previous))
-    reminder = problems and remind_s > 0 and now - state.get("last_alert", 0) > remind_s
+    reminder = own and remind_s > 0 and now - state.get("last_alert", 0) > remind_s
 
-    if problems and (changed or reminder):
-        text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in problems)
+    if own and (changed or reminder):
+        text = f"🔴 Demos node {name}: problem\n" + "\n".join("• " + p for p in own)
         text += "\n\n" + "\n".join(summary)
         if ":5455" in cfg["NODE_URL"] and any(s.startswith("Node: DOWN") for s in summary):
             text += ("\n\nA stopped node doesn't restart by itself, and rebooting won't start it. "
@@ -624,10 +667,8 @@ def main():
                      "\nIf it holds a validator seat, do it soon: an offline validator can stall the network.")
         if send_telegram(cfg, text):
             state["last_alert"] = now
-    elif not problems and previous:
-        back = [f"• {p.split(' has not answered')[0]} is answering again"
-                for p in previous if p.startswith(LINKED_DOWN)]
-        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(back + summary))
+    elif not own and previous:
+        send_telegram(cfg, f"✅ Demos node {name}: back to normal\n" + "\n".join(summary))
         state["last_alert"] = now
 
     news = seat_change(state, word, mint, name)
